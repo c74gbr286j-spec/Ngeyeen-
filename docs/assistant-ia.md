@@ -1,6 +1,6 @@
 # Activer l’assistant IA (gratuit, avec Groq)
 
-Ce guide se fait une seule fois, en 10 minutes environ. Tout est gratuit et ne demande pas de carte bancaire.
+Ce guide se fait une seule fois, en 10 minutes environ, entièrement depuis l’iPhone. Tout est gratuit et ne demande pas de carte bancaire.
 
 **Ce qui ne change pas :** vos données familiales restent où elles sont. L’assistant ne peut rien modifier. Les noms sont remplacés par des codes avant l’envoi, et vous voyez toujours les vrais noms dans l’application.
 
@@ -11,29 +11,30 @@ Ce guide se fait une seule fois, en 10 minutes environ. Tout est gratuit et ne d
 3. Donnez-lui un nom (par exemple `ngeyeen`), puis touchez **Submit**.
 4. **Copiez la clé** (elle commence par `gsk_`). Elle ne s’affiche qu’une fois. Ne la donnez à personne et ne la collez jamais dans l’application.
 
-## Étape 2 : installer le relais sécurisé sur Supabase
+## Étape 2 : créer un jeton Supabase
 
-Le relais garde la clé sur le serveur. L’application ne la voit jamais.
+1. Ouvrez https://supabase.com/dashboard/account/tokens (connectez-vous si besoin).
+2. Touchez **Generate new token**, nommez-le `ngeyeen`, puis validez.
+3. **Copiez le jeton** (il commence par `sbp_`). Ne le donnez à personne.
 
-1. Ouvrez **supabase.com**, connectez-vous et ouvrez votre projet Ngèyeen.
-2. Dans le menu de gauche, touchez **Edge Functions**, puis **Deploy a new function** et **Via Editor**.
-3. Nommez la fonction exactement : `assistant`
-4. Effacez le code d’exemple. Ouvrez ensuite cette page et touchez le gros bouton **Copier le code** :
-   https://c74gbr286j-spec.github.io/Ngeyeen-/copier-assistant.html
-   Revenez dans l’éditeur Supabase, touchez longuement, puis **Coller**.
-5. Touchez **Deploy function**.
+## Étape 3 : ranger les secrets dans GitHub, puis lancer l’installation
 
-## Étape 3 : ajouter les secrets
+Pas d’éditeur de code : uniquement des cases à remplir.
 
-Toujours dans **Edge Functions**, ouvrez **Secrets** (parfois sous *Settings → Edge Functions*), puis ajoutez ces trois lignes :
+1. Ouvrez https://github.com/c74gbr286j-spec/Ngeyeen-/settings/secrets/actions/new
+2. Ajoutez ces trois secrets, un par un (**Name**, puis **Secret**, puis **Add secret**) :
 
-| Nom | Valeur |
+| Name | Secret |
 | --- | --- |
-| `AI_PROVIDER` | `groq` |
-| `GROQ_API_KEY` | la clé copiée à l’étape 1 |
+| `SUPABASE_ACCESS_TOKEN` | le jeton Supabase (étape 2) |
+| `GROQ_API_KEY` | la clé Groq (étape 1) |
 | `ASSISTANT_ALLOWED_EMAILS` | l’adresse e-mail de votre compte Ngèyeen |
 
-Seuls les comptes listés dans `ASSISTANT_ALLOWED_EMAILS` peuvent utiliser l’assistant. Personne d’autre ne peut donc consommer votre quota. Pour plusieurs personnes, séparez les adresses par des virgules.
+3. Ouvrez https://github.com/c74gbr286j-spec/Ngeyeen-/actions/workflows/install-assistant.yml
+4. Touchez **Run workflow**, puis le bouton vert **Run workflow**.
+5. Attendez environ une minute : une coche verte ✓ apparaît quand c’est installé. Une croix rouge ✗ signifie qu’il manque quelque chose (le message dit quoi).
+
+Seuls les comptes listés dans `ASSISTANT_ALLOWED_EMAILS` peuvent utiliser l’assistant. Personne d’autre ne peut donc consommer votre quota.
 
 ## Étape 4 : activer l’assistant dans l’application
 
@@ -52,6 +53,8 @@ Seuls les comptes listés dans `ASSISTANT_ALLOWED_EMAILS` peuvent utiliser l’a
 
 **Est-ce que Groq garde mes questions ?** Par défaut, non. Groq peut les garder jusqu’à 30 jours seulement en cas d’enquête pour abus (voir console.groq.com/docs/your-data).
 
-**Comment arrêter ?** Décochez la case dans **Paramètres → Assistant IA**. Pour tout couper, supprimez le secret `GROQ_API_KEY` dans Supabase.
+**Comment arrêter ?** Décochez la case dans **Paramètres → Assistant IA**. Pour tout couper, supprimez le secret `GROQ_API_KEY` dans Supabase (Edge Functions → Secrets).
 
-**Et si je veux une IA plus puissante plus tard ?** Le même relais fonctionne avec Claude (payant) : il suffit de mettre `AI_PROVIDER` à `anthropic` et d’ajouter `ANTHROPIC_API_KEY`. Rien d’autre à changer.
+**Et si je veux une IA plus puissante plus tard ?** Le même relais fonctionne avec Claude (payant) : il suffit de mettre `AI_PROVIDER` à `anthropic` et d’ajouter `ANTHROPIC_API_KEY` dans les secrets Supabase. Rien d’autre à changer.
+
+**Méthode manuelle (ordinateur).** Sur un ordinateur, on peut aussi coller le code dans Supabase (Edge Functions → Deploy a new function → Via Editor, nom `assistant`) avec la page https://c74gbr286j-spec.github.io/Ngeyeen-/copier-assistant.html, puis ajouter les secrets `AI_PROVIDER` = `groq`, `GROQ_API_KEY` et `ASSISTANT_ALLOWED_EMAILS` dans Edge Functions → Secrets.
