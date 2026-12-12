@@ -6,7 +6,7 @@ const { fullName, formatDate, formatDateInput, parseDateInput, dateKey, yearOf }
 
 /* =========================================================== état */
 const DEFAULT_COLORS = { current: '#2e9e5b', divorce: '#d64545', death: '#8e5bc8', separation: '#e98b2a', other: '#9aa3ad', filiation: '#9aa3ad', alive: '#2e9e5b', deceased: '#8b9096', unknown: '#e98b2a' };
-const DEFAULT_SETTINGS = { theme: 'auto', colors: DEFAULT_COLORS, refId: null, familyName: '', dismissedDup: [], branches: [], ai: { enabled: false, consentAt: null, pseudo: true }, tree: { mode: 'all', gens: 4, orientation: 'vertical', showEx: true, showDeceased: true, highlight: true, legend: false, radius: 1, density: 'normal', minimap: true, autoCollapse: true, hideEndedUnions: false, hideUnions: false, hideSecondary: false, genFrom: null, genTo: null, hiddenBranches: [], genRoot: null, genLevel: '', branchId: null, pathA: null, pathB: null, pathIndex: 0 } };
+const DEFAULT_SETTINGS = { theme: 'auto', colors: DEFAULT_COLORS, refId: null, familyName: '', dismissedDup: [], branches: [], ai: { enabled: false, consentAt: null, pseudo: true }, tree: { mode: 'overview', v3: true, expanded: [], collapsedCells: [], expandedUp: [], crossLinks: false, gens: 4, orientation: 'vertical', showEx: true, showDeceased: true, highlight: true, legend: false, radius: 1, density: 'normal', minimap: true, autoCollapse: true, hideEndedUnions: false, hideUnions: false, hideSecondary: false, genFrom: null, genTo: null, hiddenBranches: [], genRoot: null, genLevel: '', branchId: null, pathA: null, pathB: null, pathIndex: 0 } };
 const S = {
   G: new C.FamilyGraph(), local: new ST.LocalStore(), cloud: null, settings: structuredClone(DEFAULT_SETTINGS),
   history: [], view: 'accueil', tree: { focus: null, collapsed: new Set(), unionId: null, selected: null }, cy: null,
@@ -193,7 +193,7 @@ async function startApp() {
     if (remoteSettings && (!meta.settings || (remoteSettings.savedAt || '') > (S.settings.savedAt || ''))) { S.settings = mergeSettings(remoteSettings); applyTheme(); S.local.setMeta('settings', S.settings); }
     const r = await S.cloud.reconcile(S.G, S.local);
     if (r.pulled) { toast(r.pulled + ' élément(s) récupéré(s) depuis votre compte'); rerender(); }
-    if (S.cloud.status === 'ok' || S.cloud.status === 'syncing') recordCensus();
+    if (S.cloud.status === 'ok' || S.cloud.status === 'syncing') recordCensus(); else autoBackupV3();
     return;
   }
   S.cloud = new ST.CloudSync(() => rerender(), (s, d) => renderSync(s, d));
@@ -213,6 +213,8 @@ function mergeSettings(s) {
   const o = Object.assign(structuredClone(DEFAULT_SETTINGS), s || {});
   o.colors = Object.assign({}, DEFAULT_COLORS, (s && s.colors) || {});
   o.tree = Object.assign({}, DEFAULT_SETTINGS.tree, (s && s.tree) || {});
+  // version 3 : la vue d'ensemble en cartes devient l'affichage par défaut (une seule fois)
+  if (!o.tree.v3) { o.tree.v3 = true; o.tree.mode = 'overview'; }
   o.branches = Array.isArray(s && s.branches) ? s.branches : [];
   o.ai = Object.assign({}, DEFAULT_SETTINGS.ai, (s && s.ai) || {});
   return o;
@@ -309,7 +311,8 @@ function renderHome() {
   const hist = S.history.slice(0, 6);
   main.innerHTML = `<div class="hero"><div class="row" style="align-items:center;gap:16px">${ref ? avatar(ref, 76) : ''}<div class="grow"><h1 style="margin:0">${ref ? 'Bonjour, ' + esc(ref.givenNames || fullName(ref)) : 'Votre famille'}</h1><p style="margin:4px 0 0">${st.persons} membres sur ${st.generations} générations${st.oldestBirth ? ', depuis ' + st.oldestBirth : ''}.</p></div></div>
     <div class="row">${ref ? `<button class="btn" data-open="${esc(ref.id)}">${I.user} Ma fiche</button>` : `<button class="btn" id="h-ref">${I.user} Indiquer qui je suis</button>`}<button class="btn" id="h-tree">${I.tree} Voir l’arbre</button><button class="btn accent" id="h-add">${I.plus} Ajouter une personne</button></div>${heroDeco()}</div>
-  ${S.settings.v2BackupSeen ? '' : `<section class="card notice" style="margin-top:14px"><h3 style="margin-top:0">Nouvelle version de Ngèyeen</h3><p class="small">Assistant familial, branches « famille par famille » et nouveaux modes d’affichage. Aucune donnée n’a été modifiée. Par précaution, enregistrez une sauvegarde complète (avec les photos) et gardez-la en lieu sûr.</p><div class="row"><button class="btn primary" id="h-bk">${I.dl} Télécharger ma sauvegarde complète</button><button class="btn" id="h-chk">Vérifier mes données</button><button class="btn ghost" id="h-bkx">Plus tard</button></div></section>`}
+  ${S.settings.v3BackupSeen || !st.persons ? '' : `<section class="card notice" style="margin-top:14px"><h3 style="margin-top:0">Nouvel arbre généalogique</h3><p class="small">L’arbre s’affiche maintenant en cartes, famille par famille, et se déplie branche après branche. Seul l’affichage a changé : aucun membre, aucune photo, aucune union et aucun lien n’a été modifié. Une copie de sécurité de vos données a été rangée sur cet appareil. Par précaution, téléchargez aussi votre sauvegarde complète et gardez-la en lieu sûr.</p><div class="row"><button class="btn primary" id="h-bk3">${I.dl} Télécharger ma sauvegarde complète</button><button class="btn" id="h-tree3">${I.tree} Découvrir le nouvel arbre</button><button class="btn ghost" id="h-bkx3">Plus tard</button></div></section>`}
+  ${S.settings.v2BackupSeen || !S.settings.v3BackupSeen ? '' : `<section class="card notice" style="margin-top:14px"><h3 style="margin-top:0">Nouvelle version de Ngèyeen</h3><p class="small">Assistant familial, branches « famille par famille » et nouveaux modes d’affichage. Aucune donnée n’a été modifiée. Par précaution, enregistrez une sauvegarde complète (avec les photos) et gardez-la en lieu sûr.</p><div class="row"><button class="btn primary" id="h-bk">${I.dl} Télécharger ma sauvegarde complète</button><button class="btn" id="h-chk">Vérifier mes données</button><button class="btn ghost" id="h-bkx">Plus tard</button></div></section>`}
   <div class="stats">
     ${[['Membres', st.persons], ['Générations', st.generations], ['Vivants', st.alive], ['Décédés', st.deceased], ['Unions', st.unions], ['Unions actuelles', st.currentUnions]].map(([l, v]) => `<div class="stat"><b>${v}</b><span>${l}</span></div>`).join('')}
   </div>
@@ -326,6 +329,9 @@ function renderHome() {
   $('#a-asst').onclick = () => go('assistant');
   $('#a-br').onclick = openBranches;
   const bk = $('#h-bk'); if (bk) bk.onclick = () => { exportJson(); S.settings.v2BackupSeen = true; saveSettings(); };
+  const bk3 = $('#h-bk3'); if (bk3) bk3.onclick = () => { exportJson(); S.settings.v3BackupSeen = true; S.settings.v2BackupSeen = true; saveSettings(); };
+  const t3 = $('#h-tree3'); if (t3) t3.onclick = () => go('arbre');
+  const x3 = $('#h-bkx3'); if (x3) x3.onclick = () => { S.settings.v3BackupSeen = true; S.settings.v2BackupSeen = true; saveSettings(); render(); };
   const bkx = $('#h-bkx'); if (bkx) bkx.onclick = () => { S.settings.v2BackupSeen = true; saveSettings(); render(); };
   const hc = $('#h-chk'); if (hc) hc.onclick = openCensus;
   $('#h-add').onclick = () => openPersonForm(null);
@@ -458,7 +464,7 @@ function wireSheet(s, p) {
   }));
   $('[data-addrel]', el).onclick = () => chooseRelationType(id);
   $$('[data-brshow]', el).forEach((b) => (b.onclick = () => { closeAllSheets(); const T = S.settings.tree; T.mode = 'branch'; T.branchId = b.dataset.brshow; S.tree.selected = id; S.tree.pendingCenter = id; saveSettings(); go('arbre'); }));
-  $('[data-showtree]', el).onclick = () => { closeAllSheets(); S.tree.focus = id; if (S.settings.tree.mode === 'all') { S.tree.pendingCenter = id; for (const a of [...S.tree.collapsed]) if (S.G.isAncestor(a, id)) S.tree.collapsed.delete(a); } else if (!['circle', 'focus', 'close', 'unions', 'ancestors', 'descendants'].includes(S.settings.tree.mode)) S.settings.tree.mode = 'circle'; S.tree.selected = id; go('arbre'); };
+  $('[data-showtree]', el).onclick = () => { closeAllSheets(); S.tree.focus = id; if (TreeUI.isFT(S.settings.tree.mode)) { S.tree.selected = id; TreeUI.reveal(id); go('arbre'); return; } if (S.settings.tree.mode === 'all') { S.tree.pendingCenter = id; for (const a of [...S.tree.collapsed]) if (S.G.isAncestor(a, id)) S.tree.collapsed.delete(a); } else if (!['circle', 'focus', 'close', 'unions', 'ancestors', 'descendants'].includes(S.settings.tree.mode)) S.settings.tree.mode = 'circle'; S.tree.selected = id; go('arbre'); };
   $('[data-relcalc]', el).onclick = () => openRelCalc(S.settings.refId && S.settings.refId !== id ? S.settings.refId : null, id);
   const sr = $('[data-setref]', el); if (sr) sr.onclick = () => { S.settings.refId = id; saveSettings(); toast(fullName(p) + ' est maintenant votre personne de référence'); s.refresh(); };
   $('[data-del]', el).onclick = async () => {
@@ -843,6 +849,7 @@ function pathState() {
 }
 function renderTree() {
   if (S.cy) { S.cy.destroy(); S.cy = null; }
+  if (TreeUI.isFT(S.settings.tree.mode)) return TreeUI.render();
   const T = S.settings.tree;
   const G = S.G;
   if (!S.tree.focus || !G.isActive(S.tree.focus)) S.tree.focus = (S.settings.refId && G.isActive(S.settings.refId)) ? S.settings.refId : (G.activePersons()[0] || {}).id || null;
@@ -868,7 +875,7 @@ function renderTree() {
   main.innerHTML = `<div class="treewrap dens-${esc(T.density)}" id="tw">
     <div class="tbar">
       <label class="sr" for="t-mode">Mode de visualisation</label>
-      <select id="t-mode">${Object.entries(LY.MODES).filter(([k]) => k !== 'subset' || T.mode === 'subset').map(([k, v]) => `<option value="${k}" ${T.mode === k ? 'selected' : ''}>${v}</option>`).join('')}</select>
+      <select id="t-mode">${TreeUI.modeOptions(T.mode)}</select>
       ${usesFocus ? pbtn(S.tree.focus, 'Choisir', 'id="t-focus" title="Personne centrale"') : ''}
       ${extra}
       ${GEN_MODES.has(T.mode) ? `<label class="sr" for="t-gen">Générations visibles</label><select id="t-gen">${[1, 2, 3, 4, 5, 6, 8, 10, 15, 99].map((n) => `<option value="${n}" ${T.gens === n ? 'selected' : ''}>${n === 99 ? 'Toutes générations' : n + ' génération' + (n > 1 ? 's' : '')}</option>`).join('')}</select>` : ''}
@@ -1080,6 +1087,7 @@ function hiddenBranchIds() {
   return out;
 }
 function drawTree(refit) {
+  if (S.view === 'arbre' && TreeUI.active()) return TreeUI.draw(!refit);
   if (S.view !== 'arbre' || !$('#cy')) return;
   const G = S.G, T = S.settings.tree;
   const D = DENSITY[T.density] || DENSITY.normal;
@@ -1500,7 +1508,8 @@ function runAction(x) {
   const T = S.settings.tree, G = S.G;
   if (x.kind === 'open') { openPerson(x.id); return; }
   if (x.kind === 'setref') { pickPerson({ title: 'Qui êtes-vous ?', allowCreate: false, onPick: (id) => { S.settings.refId = id; saveSettings(); toast(fullName(G.person(id)) + ' est votre personne de référence'); render(); } }); return; }
-  if (x.kind === 'locate') { S.tree.focus = x.id; S.tree.selected = x.id; S.tree.pendingCenter = x.id; if (!['all', 'circle', 'focus', 'close'].includes(T.mode)) T.mode = 'circle'; for (const a of [...S.tree.collapsed]) if (G.isAncestor(a, x.id)) S.tree.collapsed.delete(a); }
+  if (x.kind === 'locate' && TreeUI.isFT(T.mode)) { S.tree.focus = x.id; TreeUI.reveal(x.id); }
+  else if (x.kind === 'locate') { S.tree.focus = x.id; S.tree.selected = x.id; S.tree.pendingCenter = x.id; if (!['all', 'circle', 'focus', 'close'].includes(T.mode)) T.mode = 'circle'; for (const a of [...S.tree.collapsed]) if (G.isAncestor(a, x.id)) S.tree.collapsed.delete(a); }
   else if (x.kind === 'path') { T.mode = 'path'; T.pathA = x.a; T.pathB = x.b; T.pathIndex = x.index || 0; S.tree.selected = null; }
   else if (x.kind === 'subset') { T.mode = 'subset'; S.tree.subset = x.ids; S.tree.selected = null; }
   else if (x.kind === 'unions') { T.mode = 'unions'; S.tree.focus = x.id; S.tree.selected = null; }
@@ -1844,7 +1853,25 @@ function dataCensus() {
   };
 }
 const CENSUS_LABELS = [['active', 'Membres'], ['trash', 'Dans la corbeille'], ['unions', 'Unions et mariages'], ['divorces', 'Divorces'], ['filiations', 'Liens parent-enfant'], ['deceased', 'Personnes décédées'], ['photos', 'Photos']];
+// Copie de sécurité complète (avec photos) rangée une seule fois sur l'appareil, avant le premier affichage du nouvel arbre.
+async function autoBackupV3() {
+  try {
+    if (!S.G.activePersons().length) return;
+    const prev = await S.local.getMeta('backupV3');
+    if (prev) { S.backupV3 = { at: prev.at, persons: prev.persons }; return; }
+    const data = S.G.exportJSON({ settings: S.settings });
+    const rec = { at: new Date().toISOString(), persons: S.G.activePersons().length, data };
+    await S.local.setMeta('backupV3', rec);
+    S.backupV3 = { at: rec.at, persons: rec.persons };
+  } catch (e) { console.warn('copie de sécurité', e); }
+}
+async function downloadBackupV3() {
+  const rec = await S.local.getMeta('backupV3').catch(() => null);
+  if (!rec) { toast('Aucune copie de sécurité sur cet appareil'); return; }
+  saveFile('ngeyeen-copie-avant-nouvel-arbre-' + rec.at.slice(0, 10) + '.json', JSON.stringify(rec.data), 'application/json');
+}
 async function recordCensus() {
+  autoBackupV3();
   try {
     const prev = await S.local.getMeta('censusV2');
     if (prev) { S.census = prev; return; }
@@ -1978,7 +2005,7 @@ function renderSettings() {
     <p class="small muted">${S.local.available ? (S.local.persisted ? 'Stockage persistant accordé par le navigateur.' : 'Stockage local actif.') : 'Stockage local indisponible.'}</p>
   </section>
   <section class="card stack"><h2>Assistant IA</h2><p class="small muted">${esc(aiSettingsLine())}</p><div class="row"><button class="btn" id="s-ai">${I.chat} Réglages de l’assistant IA</button></div></section>
-  <section class="card stack"><h2>Vérification des données</h2><p class="small muted">Nombre d’éléments enregistrés. Les mises à jour de l’application ne suppriment ni ne modifient jamais ces données.</p>${censusHtml()}</section>
+  <section class="card stack"><h2>Vérification des données</h2><p class="small muted">Nombre d’éléments enregistrés. Les mises à jour de l’application ne suppriment ni ne modifient jamais ces données.</p>${censusHtml()}${S.backupV3 ? `<p class="small">Copie de sécurité automatique du ${esc(new Date(S.backupV3.at).toLocaleDateString('fr-FR'))} (${S.backupV3.persons} membres), faite avant le nouvel arbre.</p><div class="row"><button class="btn small" id="s-bk3">${I.dl} Télécharger cette copie</button></div>` : ''}</section>
   <section class="card stack"><h2>Outils</h2><div class="actions">
     <button class="action" id="s-dup">${I.dup}<span>Doublons et fusion</span></button><button class="action" id="s-chk">${I.check}<span>Vérifier la cohérence</span></button>
     <button class="action" id="s-br">${I.tree}<span>Branches familiales</span></button>
@@ -1996,6 +2023,7 @@ function renderSettings() {
   $$('[data-color]').forEach((i) => (i.onchange = () => { st.colors[i.dataset.color] = i.value; saveSettings(); applyTheme(); }));
   $('#s-reset-col').onclick = () => { st.colors = Object.assign({}, DEFAULT_COLORS); saveSettings(); applyTheme(); renderSettings(); };
   $('#s-exp').onclick = exportJson;
+  const sb3 = $('#s-bk3'); if (sb3) sb3.onclick = downloadBackupV3;
   $('#s-br').onclick = openBranches;
   $('#s-ai').onclick = openAiSettings;
   $('#s-imp').onclick = () => importJsonFlow();
@@ -2150,6 +2178,13 @@ function authError(e) {
 if ('serviceWorker' in navigator && location.protocol === 'https:' && window.top === window.self) {
   navigator.serviceWorker.register('sw.js').catch(() => {});
 }
+
+/* =========================================================== arbre en cartes (treeui.js) */
+const TreeUI = window.createTreeUI({ S, $, $$, esc, I, C, LY, main, fullName, yearOf, photoThumb, hue, initials, avatar, lifeSpan, statusText, shortRel, STATE_SYMBOL, STATE_LABEL,
+  openSheet, confirmDialog, saveSettings, renderTree, topAncestor, branchesList, openBranches, pickPerson, openPerson, openPersonForm, openUnionForm, wireOpenOnce, toast });
+
+// accès de test (captures d'écran automatiques), seulement en local
+if (location.hostname === 'localhost') window.__ng = { S, render, TreeUI };
 
 boot().catch((e) => { console.error(e); main.innerHTML = '<div class="card"><h2>Erreur au démarrage</h2><p>' + esc(e.message) + '</p></div>'; });
 }
