@@ -1,0 +1,52 @@
+# Installe (ou met à jour) le relais de l'assistant IA sur Supabase, sans rien taper dans un éditeur de code.
+# À lancer à la main : onglet Actions → « Installer l'assistant IA » → Run workflow.
+# Ce workflow ne lit ni ne modifie aucune donnée familiale : il envoie seulement le code du relais
+# et enregistre les réglages secrets de la fonction.
+name: Installer l'assistant IA
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  install:
+    runs-on: ubuntu-latest
+    env:
+      PROJECT_REF: oegyuwlomyjspmwaopyg
+      SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+      GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+      ASSISTANT_ALLOWED_EMAILS: ${{ secrets.ASSISTANT_ALLOWED_EMAILS }}
+    steps:
+      - name: Vérifier les secrets
+        run: |
+          missing=""
+          [ -z "$SUPABASE_ACCESS_TOKEN" ] && missing="$missing SUPABASE_ACCESS_TOKEN"
+          [ -z "$GROQ_API_KEY" ] && missing="$missing GROQ_API_KEY"
+          [ -z "$ASSISTANT_ALLOWED_EMAILS" ] && missing="$missing ASSISTANT_ALLOWED_EMAILS"
+          if [ -n "$missing" ]; then echo "::error::Secret(s) manquant(s) dans GitHub :$missing"; exit 1; fi
+          echo "Les trois secrets sont présents."
+
+      - uses: actions/checkout@v4
+
+      - uses: supabase/setup-cli@v1
+        with:
+          version: latest
+
+      - name: Envoyer le code du relais
+        run: supabase functions deploy assistant --project-ref "$PROJECT_REF" --use-api
+
+      - name: Enregistrer les réglages secrets du relais
+        run: |
+          supabase secrets set --project-ref "$PROJECT_REF" \
+            AI_PROVIDER=groq \
+            "GROQ_API_KEY=$GROQ_API_KEY" \
+            "ASSISTANT_ALLOWED_EMAILS=$ASSISTANT_ALLOWED_EMAILS"
+
+      - name: Vérifier que le relais répond
+        run: |
+          code=$(curl -s -o /dev/null -w '%{http_code}' "https://$PROJECT_REF.supabase.co/functions/v1/assistant")
+          echo "Réponse du relais sans connexion : $code (401 ou 403 attendu = relais installé et protégé)"
+          if [ "$code" = "404" ]; then echo "::error::Le relais n'est pas trouvé."; exit 1; fi
+          echo "Terminé. Dans l'application : Paramètres → Assistant IA → cocher la case."
