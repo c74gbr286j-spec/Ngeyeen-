@@ -1,12 +1,12 @@
 /* Généalogie familiale — interface. Toutes les vues lisent et écrivent le graphe persistant. */
 {
 'use strict';
-const C = window.GenCore, LY = window.GenLayout, GED = window.GenGedcom, DEMO = window.GenDemo, ST = window.GenStore, BR = window.GenBranches, AS = window.GenAssistant;
+const C = window.GenCore, LY = window.GenLayout, GED = window.GenGedcom, DEMO = window.GenDemo, ST = window.GenStore, BR = window.GenBranches, AS = window.GenAssistant, GAI = window.GenAI;
 const { fullName, formatDate, formatDateInput, parseDateInput, dateKey, yearOf } = C;
 
 /* =========================================================== état */
 const DEFAULT_COLORS = { current: '#2e9e5b', divorce: '#d64545', death: '#8e5bc8', separation: '#e98b2a', other: '#9aa3ad', filiation: '#9aa3ad', alive: '#2e9e5b', deceased: '#8b9096', unknown: '#e98b2a' };
-const DEFAULT_SETTINGS = { theme: 'auto', colors: DEFAULT_COLORS, refId: null, familyName: '', dismissedDup: [], branches: [], tree: { mode: 'all', gens: 4, orientation: 'vertical', showEx: true, showDeceased: true, highlight: true, legend: false, radius: 1, density: 'normal', minimap: true, autoCollapse: true, hideEndedUnions: false, hideUnions: false, hideSecondary: false, genFrom: null, genTo: null, hiddenBranches: [], genRoot: null, genLevel: '', branchId: null, pathA: null, pathB: null, pathIndex: 0 } };
+const DEFAULT_SETTINGS = { theme: 'auto', colors: DEFAULT_COLORS, refId: null, familyName: '', dismissedDup: [], branches: [], ai: { enabled: false, consentAt: null, pseudo: true }, tree: { mode: 'all', gens: 4, orientation: 'vertical', showEx: true, showDeceased: true, highlight: true, legend: false, radius: 1, density: 'normal', minimap: true, autoCollapse: true, hideEndedUnions: false, hideUnions: false, hideSecondary: false, genFrom: null, genTo: null, hiddenBranches: [], genRoot: null, genLevel: '', branchId: null, pathA: null, pathB: null, pathIndex: 0 } };
 const S = {
   G: new C.FamilyGraph(), local: new ST.LocalStore(), cloud: null, settings: structuredClone(DEFAULT_SETTINGS),
   history: [], view: 'accueil', tree: { focus: null, collapsed: new Set(), unionId: null, selected: null }, cy: null,
@@ -214,6 +214,7 @@ function mergeSettings(s) {
   o.colors = Object.assign({}, DEFAULT_COLORS, (s && s.colors) || {});
   o.tree = Object.assign({}, DEFAULT_SETTINGS.tree, (s && s.tree) || {});
   o.branches = Array.isArray(s && s.branches) ? s.branches : [];
+  o.ai = Object.assign({}, DEFAULT_SETTINGS.ai, (s && s.ai) || {});
   return o;
 }
 function saveSettings() {
@@ -1380,25 +1381,40 @@ function answerHtml(a, mi) {
 }
 function renderAssistant() {
   if (!ASST.convs) { main.innerHTML = '<p class="muted">Chargement…</p>'; asstLoad().then(() => { if (S.view === 'assistant') renderAssistant(); }); return; }
+  if (AIX.status == null && !AIX.checking) aiStatus().then(() => { if (S.view === 'assistant' && !AIX.busy) renderAssistant(); });
   const conv = asstCurrent();
+  if (!conv.msgs.length) conv.mode = aiOn() ? 'ai' : 'local';
+  const isAI = conv.mode === 'ai';
   const ref = S.settings.refId && S.G.isActive(S.settings.refId) ? S.G.person(S.settings.refId) : null;
-  const sugg = AS.SUGGESTIONS.map((q) => q.includes('…') ? suggestFill(q) : q).filter(Boolean).slice(0, 8);
+  const sugg = isAI ? AI_SUGG : AS.SUGGESTIONS.map((q) => q.includes('…') ? suggestFill(q) : q).filter(Boolean).slice(0, 8);
+  const st = AIX.status || {};
+  const sub = isAI ? 'IA ' + esc(aiProviderLabel(st)) + (conv.pseudo !== false ? ' · noms remplacés par des codes' : '') + ' · lecture seule' : 'Calculé sur votre appareil. Rien n’est envoyé à l’extérieur.';
+  const intro = isAI
+    ? `<div class="card"><p style="margin-top:0">Discutez librement de votre famille : liens complexes, explications, hypothèses, pistes de recherche, questions générales sur la généalogie. Je cherche moi-même dans l’arbre avec le moteur de calcul de l’application, je ne modifie rien et je n’invente aucun fait sur votre famille.</p>${ref ? `<p class="small muted">Vous êtes <b>${esc(fullName(ref))}</b> : « mon », « ma », « mes » désignent vos liens.</p>` : `<p class="small muted">Astuce : indiquez qui vous êtes (fiche → « C’est moi ») pour parler de « mon père », « mes cousins »…</p>`}${conv.pseudo !== false ? '<p class="small muted">Les noms sont remplacés par des codes avant l’envoi. Touchez « Envoyé » sous une question pour voir exactement ce qui est parti.</p>' : ''}</div>`
+    : `<div class="card"><p style="margin-top:0">Posez une question sur votre famille. Je réponds uniquement avec les informations enregistrées, j’explique chaque lien et je vous demande de préciser quand plusieurs personnes portent le même nom.</p>${ref ? `<p class="small muted">Vous êtes <b>${esc(fullName(ref))}</b> : « mon », « ma », « mes » désignent vos liens.</p>` : `<p class="small muted">Astuce : indiquez qui vous êtes (fiche → « C’est moi ») pour poser des questions comme « mon lien avec… ».</p>`}${aiOffer()}</div>`;
   main.innerHTML = `<div class="chat">
-    <div class="chathead"><div class="grow"><h1 style="margin:0;font-size:24px">Assistant familial</h1><p class="small muted" style="margin:2px 0 0">Calculé sur votre appareil. Rien n’est envoyé à l’extérieur.</p></div>
-      <button class="btn small" id="as-hist">${I.hist}<span class="wide">Historique</span></button><button class="btn small primary" id="as-new">${I.plus}<span class="wide">Nouvelle</span></button></div>
+    <div class="chathead"><div class="grow"><h1 style="margin:0;font-size:24px">Assistant familial</h1><p class="small muted" style="margin:2px 0 0">${sub}</p></div>
+      <button class="btn small" id="as-ai" aria-label="Réglages de l’IA">${I.chat}<span class="wide">IA</span></button><button class="btn small" id="as-hist">${I.hist}<span class="wide">Historique</span></button><button class="btn small primary" id="as-new">${I.plus}<span class="wide">Nouvelle</span></button></div>
     <div class="msgs" id="as-msgs" aria-live="polite">
-      ${conv.msgs.length ? '' : `<div class="card"><p style="margin-top:0">Posez une question sur votre famille. Je réponds uniquement avec les informations enregistrées, j’explique chaque lien et je vous demande de préciser quand plusieurs personnes portent le même nom.</p>${ref ? `<p class="small muted">Vous êtes <b>${esc(fullName(ref))}</b> : « mon », « ma », « mes » désignent vos liens.</p>` : `<p class="small muted">Astuce : indiquez qui vous êtes (fiche → « C’est moi ») pour poser des questions comme « mon lien avec… ».</p>`}</div>`}
-      ${conv.msgs.map((m, i) => m.role === 'user' ? `<div class="msg me">${esc(m.display || m.text)}</div>` : `<div class="msg bot">${answerHtml(m.answer, i)}</div>`).join('')}
+      ${conv.msgs.length ? '' : intro}
+      ${conv.msgs.map((m, i) => msgHtml(conv, m, i)).join('')}
     </div>
-    <div class="sugg" id="as-sugg">${sugg.map((q) => `<button class="chipq" data-q="${esc(q)}">${esc(q)}</button>`).join('')}</div>
-    <form class="chatbar" id="as-form"><label for="as-in" class="sr">Votre question</label><input id="as-in" autocomplete="off" enterkeyhint="send" placeholder="Ex. : Qui est Aminata ?"><button class="icon-btn send" aria-label="Envoyer">${I.send}</button></form>
+    ${conv.msgs.length && isAI ? '' : `<div class="sugg" id="as-sugg">${sugg.map((q) => `<button class="chipq" data-q="${esc(q)}">${esc(q)}</button>`).join('')}</div>`}
+    <form class="chatbar" id="as-form"><label for="as-in" class="sr">Votre question</label><textarea id="as-in" rows="1" autocomplete="off" enterkeyhint="send" placeholder="${isAI ? 'Écrivez votre message…' : 'Ex. : Qui est Aminata ?'}"></textarea>${AIX.busy ? `<button type="button" class="icon-btn send" id="as-stop" aria-label="Arrêter">■</button>` : `<button class="icon-btn send" aria-label="Envoyer">${I.send}</button>`}</form>
   </div>`;
   const box = $('#as-msgs');
   box.scrollTop = box.scrollHeight;
-  $('#as-form').onsubmit = (e) => { e.preventDefault(); const v = $('#as-in').value.trim(); if (v) asstAsk(v); };
-  $('#as-new').onclick = () => { ASST.cur = null; renderAssistant(); setTimeout(() => $('#as-in').focus(), 50); };
+  const inp = $('#as-in');
+  const grow = () => { inp.style.height = 'auto'; inp.style.height = Math.min(inp.scrollHeight, 140) + 'px'; };
+  inp.oninput = grow;
+  inp.onkeydown = (e) => { if (e.key === 'Enter' && !e.shiftKey && matchMedia('(hover:hover)').matches) { e.preventDefault(); $('#as-form').requestSubmit(); } };
+  $('#as-form').onsubmit = (e) => { e.preventDefault(); const v = inp.value.trim(); if (!v || AIX.busy) return; if (isAI) aiAsk(v); else asstAsk(v); };
+  if ($('#as-stop')) $('#as-stop').onclick = () => { if (AIX.ctrl) AIX.ctrl.abort(); };
+  $('#as-new').onclick = () => { if (AIX.busy) return; ASST.cur = null; renderAssistant(); setTimeout(() => $('#as-in').focus(), 50); };
   $('#as-hist').onclick = openAsstHistory;
-  $$('[data-q]').forEach((b) => (b.onclick = () => asstAsk(b.dataset.q)));
+  $('#as-ai').onclick = openAiSettings;
+  const offer = $('#as-offer'); if (offer) offer.onclick = openAiSettings;
+  $$('[data-q]').forEach((b) => (b.onclick = () => { if (AIX.busy) return; if (isAI) aiAsk(b.dataset.q); else asstAsk(b.dataset.q); }));
   box.onclick = (e) => {
     const pl = e.target.closest('[data-pl]'); if (pl) { personMenu(pl.dataset.pl, conv); return; }
     const ch = e.target.closest('[data-choice]');
@@ -1406,8 +1422,28 @@ function renderAssistant() {
     const ac = e.target.closest('[data-act]');
     if (ac) { const [mi, ai] = ac.dataset.act.split(':'); const a = conv.msgs[+mi].answer; runAction(ai === 'subset' ? { kind: 'subset', ids: a.ids } : a.actions[+ai]); return; }
     const cp = e.target.closest('[data-copy]');
-    if (cp) { const a = conv.msgs[+cp.dataset.copy].answer; copyText(AS.toText(S.G, a.lines)); }
+    if (cp) { const m = conv.msgs[+cp.dataset.copy]; copyText(m.answer ? AS.toText(S.G, m.answer.lines) : aiPlain(conv, m.md)); return; }
+    const b = e.target.closest('[data-ai]');
+    if (!b || AIX.busy) return;
+    const mi = +b.dataset.i, m = conv.msgs[mi];
+    if (b.dataset.ai === 'tree') runAction({ kind: 'subset', ids: m.ids });
+    else if (b.dataset.ai === 'regen' || b.dataset.ai === 'retry') { const u = conv.msgs[mi - 1]; aiAsk(u.text, { from: mi - 1 }); }
+    else if (b.dataset.ai === 'edit') aiEdit(conv, mi);
+    else if (b.dataset.ai === 'sent') openSheet({ title: 'Ce qui a été envoyé', body: `<p class="small muted">Texte transmis au service d’IA pour cette question${conv.pseudo !== false ? ' (les noms reconnus sont remplacés par des codes)' : ''}. Les réponses des outils contiennent ensuite uniquement des codes, des dates et des liens${conv.pseudo !== false ? '' : ' ainsi que les noms'}.</p><pre class="sent">${esc(m.sent || '')}</pre>` });
   };
+}
+function msgHtml(conv, m, i) {
+  if (m.role === 'user') {
+    const tools = conv.mode === 'ai' ? `<div class="mmeta"><button class="linkbtn" data-ai="edit" data-i="${i}">${I.edit} Modifier</button>${m.sent ? `<button class="linkbtn" data-ai="sent" data-i="${i}">Envoyé</button>` : ''}</div>` : '';
+    return `<div class="msg me">${esc(m.display || m.text)}</div>${tools}`;
+  }
+  if (m.answer) return `<div class="msg bot">${answerHtml(m.answer, i)}</div>`;
+  const last = i === conv.msgs.length - 1;
+  const body = m.md ? mdHtml(m.md, conv) : '';
+  const status = m.pending ? `<p class="note" id="as-status">${esc(m.status || 'Je réfléchis…')}</p>` : '';
+  const err = m.error ? `<p class="note err">${esc(m.error)}</p>` : '';
+  const acts = m.pending ? '' : `<div class="row acts">${m.error ? `<button class="btn small primary" data-ai="retry" data-i="${i}">Réessayer</button>` : ''}${m.ids && m.ids.length ? `<button class="btn small" data-ai="tree" data-i="${i}">${I.tree} Voir ${m.ids.length > 1 ? 'ces ' + m.ids.length + ' personnes' : 'cette personne'} dans l’arbre</button>` : ''}${m.md ? `<button class="btn small ghost" data-copy="${i}">${I.copy} Copier</button>` : ''}${last && !m.error ? `<button class="btn small ghost" data-ai="regen" data-i="${i}">↻ Régénérer</button>` : ''}</div>`;
+  return `<div class="msg bot md"${m.pending ? ' id="as-live"' : ''}>${body}${status}${err}${acts}</div>`;
 }
 function suggestFill(q) {
   const G = S.G, ref = S.settings.refId;
@@ -1477,14 +1513,251 @@ function openAsstHistory() {
   const s = openSheet({ title: 'Historique des conversations', body: '', onClose: () => { if (S.view === 'assistant') renderAssistant(); } });
   const draw = () => {
     const list = ASST.convs.filter((c) => c.msgs.length);
-    s.body.innerHTML = `<p class="small muted">Les conversations restent uniquement sur cet appareil.</p>${list.length ? list.map((c) => `<div class="row hrow"><button class="grow pitem" data-cv="${esc(c.id)}"><span class="grow"><span class="nm">${esc(c.title)}</span><br><span class="ds">${esc(new Date(c.updatedAt).toLocaleString('fr-FR', { dateStyle: 'medium', timeStyle: 'short' }))} · ${c.msgs.filter((m) => m.role === 'user').length} question(s)</span></span></button><button class="icon-btn" data-del="${esc(c.id)}" aria-label="Supprimer cette conversation">${I.trash}</button></div>`).join('') : '<p class="muted">Aucune conversation enregistrée.</p>'}
+    s.body.innerHTML = `<p class="small muted">Les conversations restent uniquement sur cet appareil.</p>${list.length ? list.map((c) => `<div class="row hrow"><button class="grow pitem" data-cv="${esc(c.id)}"><span class="grow"><span class="nm">${esc(c.title)}</span><br><span class="ds">${c.mode === 'ai' ? 'IA · ' : ''}${esc(new Date(c.updatedAt).toLocaleString('fr-FR', { dateStyle: 'medium', timeStyle: 'short' }))} · ${c.msgs.filter((m) => m.role === 'user').length} question(s)</span></span></button><button class="icon-btn" data-ren="${esc(c.id)}" aria-label="Renommer cette conversation">${I.edit}</button><button class="icon-btn" data-del="${esc(c.id)}" aria-label="Supprimer cette conversation">${I.trash}</button></div>`).join('') : '<p class="muted">Aucune conversation enregistrée.</p>'}
       ${list.length ? `<button class="btn danger" id="ah-clear" style="margin-top:12px">${I.trash} Supprimer tout l’historique</button>` : ''}`;
-    $$('[data-cv]', s.el).forEach((b) => (b.onclick = () => { ASST.cur = b.dataset.cv; s.close(); renderAssistant(); }));
+    $$('[data-cv]', s.el).forEach((b) => (b.onclick = () => { if (AIX.busy) return; ASST.cur = b.dataset.cv; s.close(); renderAssistant(); }));
+    $$('[data-ren]', s.el).forEach((b) => (b.onclick = () => {
+      const c = ASST.convs.find((x) => x.id === b.dataset.ren); if (!c) return;
+      const r = openSheet({ title: 'Renommer la conversation', cls: 'dialog', body: `<label for="rn-in">Nom</label><input id="rn-in" maxlength="80" value="${esc(c.title)}">`, foot: '<button class="btn" data-close>Annuler</button><button class="btn primary" id="rn-ok">Renommer</button>' });
+      $('#rn-ok', r.el).onclick = () => { const v = $('#rn-in', r.el).value.trim(); if (v) { c.title = v; asstSave(); } r.close(); draw(); };
+    }));
     $$('[data-del]', s.el).forEach((b) => (b.onclick = () => { ASST.convs = ASST.convs.filter((c) => c.id !== b.dataset.del); if (ASST.cur === b.dataset.del) ASST.cur = null; asstSave(); draw(); }));
     const cl = $('#ah-clear', s.el);
     if (cl) cl.onclick = async () => { if (await confirmDialog('Supprimer tout l’historique ?', 'Toutes les conversations de l’assistant seront effacées de cet appareil. Vos données familiales ne sont pas touchées.', 'Supprimer', true)) { ASST.convs = []; ASST.cur = null; asstSave(); s.close(); renderAssistant(); } };
   };
   draw();
+}
+
+/* =========================================================== assistant IA (modèle de langage) */
+// Le modèle ne reçoit jamais la base : il appelle des outils qui s'exécutent ici, sur l'appareil (ai.js),
+// en lecture seule. La clé du fournisseur reste sur le serveur Supabase (supabase/functions/assistant).
+// Rien n'est envoyé tant que l'IA n'a pas été activée dans « Réglages de l’assistant IA ».
+const AIX = { status: null, checking: false, busy: false, ctrl: null };
+const AI_GUIDE = 'https://github.com/c74gbr286j-spec/Ngeyeen-/blob/main/docs/assistant-ia.md';
+const AI_SUGG = ['Raconte-moi l’histoire de ma famille en quelques paragraphes', 'Quel est mon lien avec la personne la plus âgée de l’arbre ?', 'Y a-t-il des mariages entre cousins ? Explique-les', 'Quelles informations manquent le plus dans mon arbre ?', 'Comment fonctionne la parenté à plusieurs épouses ?'];
+function aiCfg() { return Object.assign({ enabled: false, consentAt: null, pseudo: true }, S.settings.ai || {}); }
+function aiProviderLabel(st) {
+  const p = (st && st.provider) || '';
+  return ({ groq: 'Groq', gemini: 'Gemini (Google)', anthropic: 'Claude (Anthropic)' }[p] || p || '') + (st && st.model ? ' — ' + String(st.model).split('/').pop().replace(/^gpt-oss-/i, 'GPT-OSS ').toUpperCase() : '');
+}
+function aiForcedPseudo() { return !AIX.status || AIX.status.provider !== 'anthropic'; }
+async function aiToken() {
+  const { data } = await S.sb.auth.getSession();
+  if (!data || !data.session) throw new Error('Session expirée : reconnectez-vous.');
+  return data.session.access_token;
+}
+async function aiStatus(force) {
+  if (!S.sb || !S.user) { AIX.status = { error: 'L’assistant IA demande un compte en ligne (Supabase).' }; return AIX.status; }
+  if (AIX.status && !force) return AIX.status;
+  AIX.checking = true;
+  try {
+    const r = await fetch(CFG.supabaseUrl + '/functions/v1/assistant', { headers: { Authorization: 'Bearer ' + await aiToken(), apikey: CFG.supabaseAnonKey } });
+    const j = await r.json().catch(() => ({}));
+    AIX.status = r.ok ? j : { error: j.error || j.message || (r.status === 404 ? 'Le relais de l’IA n’est pas encore installé sur Supabase.' : 'Relais de l’IA indisponible (' + r.status + ').') };
+  } catch (e) { AIX.status = { error: 'Le relais de l’IA n’est pas encore installé ou est injoignable.' }; }
+  AIX.checking = false;
+  return AIX.status;
+}
+function aiOn() { return aiCfg().enabled && !!(AIX.status && AIX.status.ready); }
+function aiOffer() {
+  const st = AIX.status;
+  if (aiCfg().enabled && st && !st.ready) return `<p class="small" style="margin-bottom:0"><button class="linkbtn" id="as-offer">L’IA est activée mais pas disponible : voir pourquoi</button></p>`;
+  if (!aiCfg().enabled) return `<p class="small" style="margin-bottom:0"><button class="linkbtn" id="as-offer">Activer l’assistant IA (vraie conversation)</button></p>`;
+  return '';
+}
+function aiSettingsLine() {
+  const c = aiCfg();
+  if (!c.enabled) return 'Désactivé : l’assistant calcule tout sur votre appareil et rien n’est envoyé.';
+  return 'Activé' + (AIX.status && AIX.status.provider ? ' avec ' + aiProviderLabel(AIX.status) : '') + '. Lecture seule, noms remplacés par des codes' + (c.pseudo || aiForcedPseudo() ? '' : ' (désactivé)') + '.';
+}
+async function openAiSettings() {
+  const s = openSheet({ title: 'Assistant IA', body: '<p class="muted">Vérification du relais…</p>' });
+  const st = await aiStatus(true);
+  const draw = () => {
+    const c = aiCfg();
+    const forced = aiForcedPseudo();
+    s.body.innerHTML = `
+      <p>L’assistant IA utilise un vrai modèle de langage pour discuter avec vous. Le moteur généalogique de l’application reste sur votre appareil et fait tous les calculs : le modèle lui demande seulement ce dont il a besoin.</p>
+      <div class="card"><b>État du service</b><p class="small" style="margin:.3em 0 0">${st.ready ? 'Prêt : ' + esc(aiProviderLabel(st)) : esc(st.error || 'Aucune clé d’IA n’est configurée sur le serveur.')}</p>${st.ready ? '' : `<p class="small" style="margin:.4em 0 0"><a href="${AI_GUIDE}" target="_blank" rel="noopener">Guide d’installation pas à pas</a></p>`}</div>
+      <h3>Ce qui est envoyé au fournisseur d’IA</h3>
+      <ul class="small">
+        <li>Vos messages de la conversation en cours${c.pseudo || forced ? ', avec les noms reconnus remplacés par des codes (P12…)' : ''}.</li>
+        <li>Les petits extraits que le modèle demande au moteur : codes, sexe, années et lieux, liens, unions${c.pseudo || forced ? '' : ', noms'}.</li>
+        <li>Jamais : la base entière, les photos, votre adresse e-mail. Les notes seulement si une question les concerne${c.pseudo || forced ? ', et les noms y sont masqués' : ''}.</li>
+      </ul>
+      <p class="small muted">L’assistant ne peut rien modifier dans l’arbre. Les conversations restent sur cet appareil. ${st.provider === 'gemini' ? 'Attention : avec l’offre gratuite de Gemini, Google peut utiliser les échanges pour améliorer ses produits.' : st.provider === 'groq' ? 'Groq ne conserve pas les requêtes par défaut (sauf jusqu’à 30 jours en cas d’enquête pour abus).' : ''}</p>
+      <label class="row" style="gap:10px;align-items:center;margin:10px 0"><input type="checkbox" id="ai-en" ${c.enabled ? 'checked' : ''} style="width:auto"> <span><b>J’accepte et j’active l’assistant IA</b></span></label>
+      <label class="row" style="gap:10px;align-items:center"><input type="checkbox" id="ai-ps" ${c.pseudo || forced ? 'checked' : ''} ${forced ? 'disabled' : ''} style="width:auto"> <span>Remplacer les noms par des codes avant l’envoi${forced ? ' (obligatoire avec un service gratuit)' : ''}</span></label>`;
+    $('#ai-en', s.el).onchange = (e) => {
+      S.settings.ai = Object.assign(aiCfg(), { enabled: e.target.checked, consentAt: e.target.checked ? new Date().toISOString() : null });
+      saveSettings(); draw();
+    };
+    $('#ai-ps', s.el).onchange = (e) => { S.settings.ai = Object.assign(aiCfg(), { pseudo: e.target.checked }); saveSettings(); draw(); };
+  };
+  draw();
+  const prevClose = s.close;
+  s.close = () => { prevClose(); if (S.view === 'assistant') { if (!AIX.busy) { const c = asstCurrent(); if (!c.msgs.length) ASST.cur = null; renderAssistant(); } } else if (S.view === 'parametres') render(); };
+}
+function aiToolbox(conv) {
+  conv.codes = conv.codes || {};
+  return GAI.createToolbox(S.G, { codes: conv.codes, pseudo: conv.pseudo !== false, refId: S.settings.refId, branches: branchesList() });
+}
+function aiEdit(conv, mi) {
+  const u = conv.msgs[mi];
+  const s = openSheet({ title: 'Modifier la question', body: `<label for="ed-in" class="sr">Question</label><textarea id="ed-in" rows="4">${esc(u.text)}</textarea><p class="small muted">La réponse suivante et la suite de la conversation seront remplacées.</p>`, foot: '<button class="btn" data-close>Annuler</button><button class="btn primary" id="ed-ok">Envoyer</button>' });
+  $('#ed-ok', s.el).onclick = () => { const v = $('#ed-in', s.el).value.trim(); if (!v) return; s.close(); aiAsk(v, { from: mi }); };
+}
+async function aiAsk(text, opts) {
+  opts = opts || {};
+  if (AIX.busy) return;
+  if (!aiOn()) { toast('L’assistant IA n’est pas disponible. Réglages → Assistant IA.'); return; }
+  const conv = asstCurrent();
+  if (!ASST.convs.includes(conv)) ASST.convs.unshift(conv);
+  conv.mode = 'ai';
+  conv.api = conv.api || [];
+  if (conv.pseudo == null) conv.pseudo = aiCfg().pseudo || aiForcedPseudo();
+  if (aiForcedPseudo()) conv.pseudo = true;
+  if (opts.from != null) { const u = conv.msgs[opts.from]; conv.api.length = u.apiIndex; conv.msgs.length = opts.from; }
+  const tb = aiToolbox(conv);
+  const prep = tb.prepareUserText(text);
+  const sent = prep.text + (prep.block ? '\n\n' + prep.block : '');
+  conv.msgs.push({ role: 'user', text, sent, apiIndex: conv.api.length, at: new Date().toISOString() });
+  conv.api.push({ role: 'user', content: [{ type: 'text', text: sent }] });
+  const bot = { role: 'bot', md: '', ids: [], pending: true, at: new Date().toISOString() };
+  conv.msgs.push(bot);
+  if (conv.title === 'Nouvelle conversation') conv.title = text.slice(0, 60);
+  conv.updatedAt = new Date().toISOString();
+  AIX.busy = true;
+  renderAssistant();
+  const live = $('#as-live'); if (live) live.scrollIntoView({ block: 'start', behavior: 'smooth' });
+  await aiRun(conv, bot, tb, conv.msgs.length - 2);
+}
+const AI_TOOL_LABEL = { search_persons: 'Je cherche dans l’arbre…', get_person: 'Je lis une fiche…', get_relationship: 'Je calcule le lien de parenté…', common_ancestors: 'Je cherche les ancêtres communs…', get_ancestors: 'Je remonte les ancêtres…', get_descendants: 'Je parcours les descendants…', get_relatives: 'Je cherche les parents proches…', find_unions: 'Je regarde les unions…', family_stats: 'Je compte…', list_branches: 'Je regarde les branches…', branch_members: 'Je regarde une branche…', check_consistency: 'Je vérifie la cohérence…' };
+async function aiRun(conv, bot, tb, userIndex) {
+  const u = conv.msgs[userIndex];
+  AIX.busy = true;
+  AIX.ctrl = new AbortController();
+  try {
+    let done = false;
+    for (let round = 0; round < 10 && !done; round++) {
+      if (bot.md && !/\n\n$/.test(bot.md)) bot.md += '\n\n';
+      const final = await aiCall(conv, tb, (d) => { bot.md += d; bot.status = ''; aiLive(conv, bot); }, (sec) => { bot.status = 'Limite gratuite atteinte : je patiente ' + sec + ' secondes…'; aiLive(conv, bot); });
+      conv.api.push({ role: 'assistant', content: final.content });
+      const uses = (final.content || []).filter((b) => b.type === 'tool_use');
+      if (final.stop_reason !== 'tool_use' || !uses.length) {
+        if (final.stop_reason === 'refusal') bot.md += '\n\n_Le modèle a refusé de répondre à cette demande._';
+        if (final.stop_reason === 'max_tokens') bot.md += '\n\n_(Réponse coupée car trop longue. Demandez « continue ».)_';
+        done = true; break;
+      }
+      bot.status = AI_TOOL_LABEL[uses[uses.length - 1].name] || 'Je cherche…';
+      aiLive(conv, bot);
+      const results = uses.map((x) => { const r = tb.run(x.name, x.input); const o = { type: 'tool_result', tool_use_id: x.id, content: r.content }; if (r.error) o.is_error = true; return o; });
+      conv.api.push({ role: 'user', content: results });
+    }
+    if (!done) bot.md += '\n\n_(Recherche interrompue : trop d’étapes. Reformulez ou précisez la question.)_';
+  } catch (e) {
+    // conversation remise dans l'état d'avant la question pour pouvoir réessayer proprement
+    conv.api.length = u.apiIndex;
+    bot.error = e.name === 'AbortError' ? 'Réponse arrêtée.' : (e.message || 'Erreur inconnue.');
+    if (bot.md) bot.md += '\n\n';
+  }
+  bot.pending = false; bot.status = '';
+  bot.md = (bot.md || '').trim();
+  const codes = GAI.createCodes(conv.codes);
+  bot.ids = [...new Set([...(bot.md.matchAll(/\[\[\s*(P\d+)\s*\]\]/g))].map((m) => codes.id(m[1])).filter((id) => id && S.G.isActive(id)))];
+  conv.updatedAt = new Date().toISOString();
+  AIX.busy = false; AIX.ctrl = null;
+  asstSave();
+  if (S.view === 'assistant') renderAssistant();
+}
+async function aiCall(conv, tb, onText, onWait) {
+  const body = JSON.stringify({ system: tb.systemPrompt(), messages: conv.api, tools: tb.definitions });
+  if (body.length > 550000) throw new Error('Cette conversation est devenue trop longue. Commencez une nouvelle conversation.');
+  const r = await fetch(CFG.supabaseUrl + '/functions/v1/assistant', { method: 'POST', signal: AIX.ctrl.signal, headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + await aiToken(), apikey: CFG.supabaseAnonKey }, body });
+  if (!r.ok || !r.body) { const j = await r.json().catch(() => ({})); throw new Error(j.error || j.message || 'Le service d’IA a répondu avec une erreur (' + r.status + ').'); }
+  const reader = r.body.getReader(), dec = new TextDecoder();
+  let buf = '', final = null;
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buf += dec.decode(value, { stream: true });
+    let i;
+    while ((i = buf.indexOf('\n')) >= 0) {
+      const line = buf.slice(0, i).trim(); buf = buf.slice(i + 1);
+      if (!line) continue;
+      let ev; try { ev = JSON.parse(line); } catch (e) { continue; }
+      if (ev.t === 'text') onText(ev.d);
+      else if (ev.t === 'final') final = ev.message;
+      else if (ev.t === 'error') throw new Error(ev.message);
+      else if (ev.t === 'wait' && onWait) onWait(ev.seconds);
+    }
+  }
+  if (!final) throw new Error('La réponse du service d’IA a été interrompue. Réessayez.');
+  return final;
+}
+let aiLiveRaf = 0;
+function aiLive(conv, bot) {
+  if (aiLiveRaf) return;
+  aiLiveRaf = requestAnimationFrame(() => {
+    aiLiveRaf = 0;
+    const el = $('#as-live'); if (!el) return;
+    const box = $('#as-msgs');
+    const atBottom = box && box.scrollHeight - box.scrollTop - box.clientHeight < 80;
+    el.innerHTML = (bot.md ? mdHtml(bot.md, conv) : '') + (bot.status || !bot.md ? `<p class="note" id="as-status">${esc(bot.status || 'Je réfléchis…')}</p>` : '');
+    if (atBottom) box.scrollTop = box.scrollHeight;
+  });
+}
+// Markdown simple et sûr : le texte est échappé avant toute mise en forme
+function mdInline(t, conv) {
+  const codes = GAI.createCodes(conv.codes);
+  t = t.replace(/`([^`]+)`/g, '<code>$1</code>')
+    .replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>')
+    .replace(/(^|[^*\w])\*([^*\n]+)\*(?!\w)/g, '$1<i>$2</i>')
+    .replace(/(^|[^\w])_([^_\n]+)_(?!\w)/g, '$1<i>$2</i>');
+  return t.replace(/\[\[\s*(P\d+)\s*\]\]|«\s*(P\d+)\s*»/g, (m, a, b) => {
+    const id = codes.id(a || b), p = id && S.G.person(id);
+    return p && !p.deletedAt ? `<button class="plink" data-pl="${esc(id)}">${esc(fullName(p))}</button>` : '<span class="muted">(personne inconnue)</span>';
+  });
+}
+function mdHtml(md, conv) {
+  const lines = esc(md).split('\n');
+  const out = [];
+  let para = [], list = null, inCode = false, code = [], table = [];
+  const flushP = () => { if (para.length) { out.push('<p>' + para.map((l) => mdInline(l, conv)).join('<br>') + '</p>'); para = []; } };
+  const flushL = () => { if (list) { out.push('<' + list.t + '>' + list.items.map((x) => '<li>' + mdInline(x, conv) + '</li>').join('') + '</' + list.t + '>'); list = null; } };
+  const flushT = () => {
+    if (!table.length) return;
+    const rows = table.filter((r) => !/^\|?\s*:?-{2,}/.test(r)).map((r) => r.replace(/^\||\|$/g, '').split('|').map((c) => mdInline(c.trim(), conv)));
+    out.push('<div class="tblwrap"><table class="mdt">' + rows.map((r, i) => '<tr>' + r.map((c) => (i ? '<td>' : '<th>') + c + (i ? '</td>' : '</th>')).join('') + '</tr>').join('') + '</table></div>');
+    table = [];
+  };
+  const flush = () => { flushP(); flushL(); flushT(); };
+  for (const raw of lines) {
+    const l = raw.replace(/\s+$/, '');
+    if (/^```/.test(l)) { if (inCode) { out.push('<pre><code>' + code.join('\n') + '</code></pre>'); code = []; inCode = false; } else { flush(); inCode = true; } continue; }
+    if (inCode) { code.push(raw); continue; }
+    let m;
+    if (/^\s*\|.*\|\s*$/.test(l)) { flushP(); flushL(); table.push(l.trim()); continue; }
+    flushT();
+    if (!l.trim()) { flushP(); flushL(); continue; }
+    if ((m = l.match(/^(#{1,6})\s+(.*)$/))) { flush(); out.push('<h4>' + mdInline(m[2], conv) + '</h4>'); continue; }
+    if (/^\s*([-*_])\s*\1\s*\1[\s\1]*$/.test(l)) { flush(); out.push('<hr>'); continue; }
+    if ((m = l.match(/^&gt;\s?(.*)$/))) { flush(); out.push('<blockquote>' + mdInline(m[1], conv) + '</blockquote>'); continue; }
+    if ((m = l.match(/^\s*[-*•]\s+(.*)$/))) { flushP(); if (!list || list.t !== 'ul') { flushL(); list = { t: 'ul', items: [] }; } list.items.push(m[1]); continue; }
+    if ((m = l.match(/^\s*\d+[.)]\s+(.*)$/))) { flushP(); if (!list || list.t !== 'ol') { flushL(); list = { t: 'ol', items: [] }; } list.items.push(m[1]); continue; }
+    if (list && /^\s{2,}\S/.test(l)) { list.items[list.items.length - 1] += ' ' + l.trim(); continue; }
+    flushL();
+    para.push(l);
+  }
+  if (inCode) out.push('<pre><code>' + code.join('\n') + '</code></pre>');
+  flush();
+  return out.join('');
+}
+// Texte brut (pour « Copier ») avec les vrais noms
+function aiPlain(conv, md) {
+  const codes = GAI.createCodes(conv.codes);
+  return String(md || '').replace(/\[\[\s*(P\d+)\s*\]\]|«\s*(P\d+)\s*»/g, (m, a, b) => { const id = codes.id(a || b), p = id && S.G.person(id); return p ? fullName(p) : m; })
+    .replace(/\*\*([^*]+)\*\*/g, '$1');
 }
 
 /* =========================================================== branches familiales */
@@ -1704,6 +1977,7 @@ function renderSettings() {
     <div class="row"><button class="btn" id="s-ged">${I.dl} Exporter en GEDCOM</button><button class="btn" id="s-gedi">${I.ul} Importer un GEDCOM</button></div>
     <p class="small muted">${S.local.available ? (S.local.persisted ? 'Stockage persistant accordé par le navigateur.' : 'Stockage local actif.') : 'Stockage local indisponible.'}</p>
   </section>
+  <section class="card stack"><h2>Assistant IA</h2><p class="small muted">${esc(aiSettingsLine())}</p><div class="row"><button class="btn" id="s-ai">${I.chat} Réglages de l’assistant IA</button></div></section>
   <section class="card stack"><h2>Vérification des données</h2><p class="small muted">Nombre d’éléments enregistrés. Les mises à jour de l’application ne suppriment ni ne modifient jamais ces données.</p>${censusHtml()}</section>
   <section class="card stack"><h2>Outils</h2><div class="actions">
     <button class="action" id="s-dup">${I.dup}<span>Doublons et fusion</span></button><button class="action" id="s-chk">${I.check}<span>Vérifier la cohérence</span></button>
@@ -1723,6 +1997,7 @@ function renderSettings() {
   $('#s-reset-col').onclick = () => { st.colors = Object.assign({}, DEFAULT_COLORS); saveSettings(); applyTheme(); renderSettings(); };
   $('#s-exp').onclick = exportJson;
   $('#s-br').onclick = openBranches;
+  $('#s-ai').onclick = openAiSettings;
   $('#s-imp').onclick = () => importJsonFlow();
   $('#s-ged').onclick = exportGed;
   $('#s-gedi').onclick = importGedFlow;
