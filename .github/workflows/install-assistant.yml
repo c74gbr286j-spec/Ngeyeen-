@@ -45,11 +45,11 @@ jobs:
           version: latest
 
       - name: Envoyer le code du relais
-        run: supabase functions deploy assistant --project-ref "$PROJECT_REF" --use-api
+        run: supabase functions deploy assistant --remote="$PROJECT_REF" --use-api --yes
 
       - name: Enregistrer les réglages secrets du relais
         run: |
-          supabase secrets set --project-ref "$PROJECT_REF" \
+          supabase secrets set --remote="$PROJECT_REF" --yes \
             AI_PROVIDER=groq \
             "GROQ_API_KEY=$GROQ_API_KEY" \
             "ASSISTANT_ALLOWED_EMAILS=$ASSISTANT_ALLOWED_EMAILS"
