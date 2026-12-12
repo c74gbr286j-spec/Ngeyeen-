@@ -26,6 +26,16 @@ jobs:
           [ -z "$GROQ_API_KEY" ] && missing="$missing GROQ_API_KEY"
           [ -z "$ASSISTANT_ALLOWED_EMAILS" ] && missing="$missing ASSISTANT_ALLOWED_EMAILS"
           if [ -n "$missing" ]; then echo "::error::Secret(s) manquant(s) dans GitHub :$missing"; exit 1; fi
+          # espaces ou retours à la ligne copiés par erreur : on les retire
+          tok=$(printf '%s' "$SUPABASE_ACCESS_TOKEN" | tr -d '[:space:]')
+          case "$tok" in
+            sbp_*) ;;
+            *) echo "::error::SUPABASE_ACCESS_TOKEN n'est pas le bon jeton. Il faut un jeton personnel qui commence par sbp_ (page supabase.com/dashboard/account/tokens → Generate new token), pas une clé du projet (eyJ…, sb_secret_…, sb_publishable_…)."; exit 1 ;;
+          esac
+          echo "SUPABASE_ACCESS_TOKEN=$tok" >> "$GITHUB_ENV"
+          echo "GROQ_API_KEY=$(printf '%s' "$GROQ_API_KEY" | tr -d '[:space:]')" >> "$GITHUB_ENV"
+          echo "ASSISTANT_ALLOWED_EMAILS=$(printf '%s' "$ASSISTANT_ALLOWED_EMAILS" | tr -d '[:space:]')" >> "$GITHUB_ENV"
+          case "$GROQ_API_KEY" in *gsk_*) ;; *) echo "::warning::GROQ_API_KEY ne commence pas par gsk_ : vérifiez la clé Groq." ;; esac
           echo "Les trois secrets sont présents."
 
       - uses: actions/checkout@v4
