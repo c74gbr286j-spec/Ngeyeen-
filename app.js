@@ -287,7 +287,8 @@ function render() {
   if (S.view !== 'arbre' && S.cy) { S.cy.destroy(); S.cy = null; }
   main.classList.toggle('full', S.view === 'arbre');
   main.classList.toggle('chatview', S.view === 'assistant');
-  ({ accueil: renderHome, arbre: renderTree, assistant: renderAssistant, membres: renderMembers, chronologie: renderChrono, parametres: renderSettings })[S.view]();
+  try { ({ accueil: renderHome, arbre: renderTree, assistant: renderAssistant, membres: renderMembers, chronologie: renderChrono, parametres: renderSettings })[S.view](); }
+  catch (e) { console.error(e); main.innerHTML = '<div class="card"><h2>Cette page n’a pas pu s’afficher</h2><p class="small">Vos données ne sont pas touchées. Fermez complètement l’application puis rouvrez-la. Si le problème continue, envoyez ce message : <code>' + esc(e && e.message) + '</code></p></div>'; }
 }
 wireOpen(main);
 $('#fab').onclick = () => openPersonForm(null);
