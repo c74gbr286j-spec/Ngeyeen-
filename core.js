@@ -829,23 +829,89 @@
      * Calcul des liens de parenté
      * ==================================================================== */
     // Tous les chemins ascendants (liste d'identifiants, de id vers l'ancêtre)
-    _ancestorPaths(id, maxDepth) {
+    _ancestorPaths(id, maxDepth, only) {
       const res = new Map(); // ancêtre -> [chemins]
+      // Plafond : avec beaucoup de mariages entre apparentés, le nombre de chemins croît très vite.
+      let budget = 20000;
       const walk = (path) => {
+        if (budget-- <= 0) { res.truncated = true; return; }
         const cur = path[path.length - 1];
-        if (!res.has(cur)) res.set(cur, []);
-        res.get(cur).push(path);
+        if (!only || only.has(cur)) { if (!res.has(cur)) res.set(cur, []); res.get(cur).push(path); }
         if (path.length > maxDepth) return;
-        for (const p of this.parents(cur)) if (!path.includes(p)) walk(path.concat(p));
+        for (const p of this.parents(cur)) if (!path.includes(p) && (!only || only.has(p) || this._upReach(p, only))) walk(path.concat(p));
       };
       walk([id]);
       return res;
+    }
+    // Vrai si p ou l'un de ses ancêtres appartient à « set » (mémoïsé pendant un calcul)
+    _upReach(p, set) {
+      if (!set._reach) set._reach = new Map();
+      const m = set._reach;
+      if (m.has(p)) return m.get(p);
+      m.set(p, false);
+      const r = set.has(p) || this.parents(p).some((q) => this._upReach(q, set));
+      m.set(p, r);
+      return r;
+    }
+    // Ensemble des ancêtres communs (y compris x ou y eux-mêmes si l'un descend de l'autre)
+    commonAncestors(x, y, maxDepth) {
+      const ax = this.ancestors(x, maxDepth); ax.set(x, 0);
+      const ay = this.ancestors(y, maxDepth); ay.set(y, 0);
+      const out = new Set();
+      for (const a of ax.keys()) if (ay.has(a)) out.add(a);
+      return out;
+    }
+    // Ancêtres communs les plus proches : aucun de leurs descendants n'est lui-même ancêtre commun
+    closestCommonAncestors(x, y, maxDepth) {
+      const all = this.commonAncestors(x, y, maxDepth);
+      return [...all].filter((a) => !this.children(a).some((c) => all.has(c)));
+    }
+    // Test rapide de consanguinité (intersection d'ensembles, sans énumérer les chemins)
+    bloodRelated(x, y, maxDepth) {
+      if (x === y) return false;
+      return this.commonAncestors(x, y, maxDepth || 10).size > 0;
+    }
+    // Niveaux de génération de chaque descendant d'un ou plusieurs ancêtres de référence.
+    // Renvoie Map id -> { min, max, paths } ; min ≠ max signale plusieurs chemins de longueurs différentes.
+    generationsFrom(rootIds) {
+      const roots = (Array.isArray(rootIds) ? rootIds : [rootIds]).filter((r) => this.isActive(r));
+      const out = new Map();
+      for (const r of roots) out.set(r, { min: 0, max: 0 });
+      // parcours en largeur pour le minimum
+      let frontier = roots.slice();
+      while (frontier.length) {
+        const next = [];
+        for (const x of frontier) for (const c of this.children(x)) {
+          const v = out.get(x).min + 1;
+          if (!out.has(c)) { out.set(c, { min: v, max: v }); next.push(c); }
+        }
+        frontier = next;
+      }
+      // maximum : plus long chemin dans le graphe orienté sans cycle (ordre topologique)
+      const indeg = new Map();
+      for (const id of out.keys()) indeg.set(id, 0);
+      for (const id of out.keys()) for (const c of this.children(id)) if (out.has(c)) indeg.set(c, indeg.get(c) + 1);
+      const queue = [...out.keys()].filter((id) => indeg.get(id) === 0);
+      while (queue.length) {
+        const x = queue.shift();
+        for (const c of this.children(x)) {
+          if (!out.has(c)) continue;
+          const o = out.get(c);
+          if (out.get(x).max + 1 > o.max) o.max = out.get(x).max + 1;
+          indeg.set(c, indeg.get(c) - 1);
+          if (indeg.get(c) === 0) queue.push(c);
+        }
+      }
+      return out;
     }
     // Liens de sang entre x et y : liste de { up, down, ancestors:[...], pathX, pathY, half }
     bloodLinks(x, y, maxDepth) {
       maxDepth = maxDepth || 10;
       if (x === y) return [];
-      const ax = this._ancestorPaths(x, maxDepth), ay = this._ancestorPaths(y, maxDepth);
+      // n'explorer que les chemins qui mènent à un ancêtre commun (évite l'explosion combinatoire)
+      const common = this.commonAncestors(x, y, maxDepth + 1);
+      if (!common.size) return [];
+      const ax = this._ancestorPaths(x, maxDepth, common), ay = this._ancestorPaths(y, maxDepth, common);
       const raw = [];
       for (const [anc, pathsX] of ax) {
         const pathsY = ay.get(anc);
@@ -944,12 +1010,12 @@
       for (const l of blood) {
         const label = this.bloodLabel(l, y, x);
         const side = this.sideLabel(l, x);
-        out.push({ kind: 'sang', label, side, degree: l.up + l.down, half: l.half, link: l, explain: this._explainBlood(x, y, l) });
+        out.push({ kind: 'sang', label, side, degree: l.up + l.down, half: l.half, link: l, linkFrom: x, linkTo: y, explain: this._explainBlood(x, y, l) });
       }
       const yIsAncestor = this.isAncestor(y, x), yIsDesc = this.isAncestor(x, y);
       // Unions directes
       for (const u of this.unionsOf(x)) if (this.partnerIn(u, x) === y) {
-        out.push({ kind: 'union', label: unionRoleLabel(u, Y, this), union: u, degree: 0, explain: [fullName(Y) + ' — ' + unionDescription(u)] });
+        out.push({ kind: 'union', label: unionRoleLabel(u, Y, this), union: u, degree: 0, path: [x, y], explain: [fullName(Y) + ' — ' + unionDescription(u)] });
       }
       // Coépouses / coépoux : même partenaire
       for (const ux of this.unionsOf(x)) {
@@ -968,7 +1034,7 @@
         if (yIsDesc) continue; // mes propres enfants ne sont pas « enfants du conjoint »
         for (const l of this.bloodLinks(p, y, opts.maxDepth)) {
           const lab = affinalOfSpouse(this.bloodLabel(l, y, p), l, this.person(y));
-          out.push({ kind: 'alliance', label: lab + (u.status === 'ended' ? ' (union terminée)' : ''), degree: l.up + l.down + 1, explain: [fullName(Y) + ' est ' + this.bloodLabel(l, y, p) + ' de ' + fullName(this.person(p)) + ', ' + unionRoleLabel(u, this.person(p), this) + ' de ' + fullName(X) + '.'].concat(this._explainBlood(p, y, l)), via: p });
+          out.push({ kind: 'alliance', label: lab + (u.status === 'ended' ? ' (union terminée)' : ''), degree: l.up + l.down + 1, explain: [fullName(Y) + ' est ' + this.bloodLabel(l, y, p) + ' de ' + fullName(this.person(p)) + ', ' + unionRoleLabel(u, this.person(p), this) + ' de ' + fullName(X) + '.'].concat(this._explainBlood(p, y, l)), via: p, union: u, link: l, linkFrom: p, linkTo: y });
         }
       }
       // y conjoint d'un parent par le sang de x (beau-frère, belle-fille, beau-père…)
@@ -979,20 +1045,30 @@
           for (const l of this.bloodLinks(x, q, opts.maxDepth)) {
             const relQ = this.bloodLabel(l, q, x);
             const lab = affinalSpouseOf(relQ, l, Y, this.person(q));
-            out.push({ kind: 'alliance', label: lab + (u.status === 'ended' ? ' (union terminée)' : ''), degree: l.up + l.down + 1, explain: [fullName(Y) + ' est ' + unionRoleLabel(u, Y, this) + ' de ' + fullName(this.person(q)) + ', ' + relQ + ' de ' + fullName(X) + '.'].concat(this._explainBlood(x, q, l)), via: q });
+            out.push({ kind: 'alliance', label: lab + (u.status === 'ended' ? ' (union terminée)' : ''), degree: l.up + l.down + 1, explain: [fullName(Y) + ' est ' + unionRoleLabel(u, Y, this) + ' de ' + fullName(this.person(q)) + ', ' + relQ + ' de ' + fullName(X) + '.'].concat(this._explainBlood(x, q, l)), via: q, union: u, link: l, linkFrom: x, linkTo: q });
           }
         }
       }
       // Quasi-frère/sœur : enfant du conjoint d'un parent, sans parent commun
       const sib = this.siblings(x);
       for (const s of sib.step) if (s.id === y) {
-        out.push({ kind: 'alliance', label: g(Y, 'quasi-frère', 'quasi-sœur', 'quasi-frère/sœur') + ' (frère/sœur par alliance)', degree: 3, explain: [fullName(Y) + ' est enfant de ' + fullName(this.person(s.via[1])) + ', conjoint·e de ' + fullName(this.person(s.via[0])) + ', parent de ' + fullName(X) + '.'] });
+        out.push({ kind: 'alliance', label: g(Y, 'quasi-frère', 'quasi-sœur', 'quasi-frère/sœur') + ' (frère/sœur par alliance)', degree: 3, path: [x, s.via[0], s.via[1], y], explain: [fullName(Y) + ' est enfant de ' + fullName(this.person(s.via[1])) + ', conjoint·e de ' + fullName(this.person(s.via[0])) + ', parent de ' + fullName(X) + '.'] });
       }
       // dédoublonnage par libellé + explication
       const seen = new Set();
       return out.filter((r) => { const k = r.kind + r.label + (r.side || '') + (r.explain || []).join(); if (seen.has(k)) return false; seen.add(k); return true; })
         .sort((a, b) => order(a) - order(b) || a.degree - b.degree);
       function order(r) { return r.kind === 'union' ? 0 : r.kind === 'sang' ? 1 : 2; }
+    }
+    // Personnes nécessaires pour comprendre un lien (pour l'affichage du chemin)
+    relationshipPathIds(r) {
+      const ids = new Set();
+      if (r.path) r.path.forEach((i) => ids.add(i));
+      if (r.link) { r.link.pathX.forEach((i) => ids.add(i)); r.link.pathY.forEach((i) => ids.add(i)); r.link.ancestors.forEach((i) => ids.add(i)); }
+      if (r.linkFrom) ids.add(r.linkFrom);
+      if (r.linkTo) ids.add(r.linkTo);
+      if (r.union) r.union.partners.forEach((i) => ids.add(i));
+      return ids;
     }
     _explainBlood(x, y, l) {
       const N = (id) => fullName(this.person(id));
@@ -1053,14 +1129,14 @@
         filiations: this.activeFiliations().length,
         photos: this.photos.size,
         surnames: new Set(ps.map((p) => normalizeText(p.surname)).filter(Boolean)).size,
-        consanguineUnions: unions.filter((u) => this.bloodLinks(u.partners[0], u.partners[1], 8).length > 0).length,
+        consanguineUnions: unions.filter((u) => this.unionIsConsanguine(u)).length,
         oldestBirth: ps.map((p) => yearOf(p.birth && p.birth.date)).filter(Boolean).sort((a, b) => a - b)[0] || null,
       };
     }
     // Union entre personnes apparentées par le sang ?
     unionIsConsanguine(u) {
       const k = 'cons:' + u.id;
-      if (!(k in this._cache)) this._cache[k] = this.bloodLinks(u.partners[0], u.partners[1], 8).length > 0;
+      if (!(k in this._cache)) this._cache[k] = this.bloodRelated(u.partners[0], u.partners[1], 9);
       return this._cache[k];
     }
 
@@ -1134,7 +1210,7 @@
     if (l.up === 0 && l.down === 1) return g(Y, 'gendre', 'belle-fille', 'conjoint·e de l’enfant') + ' (conjoint de l’enfant)';
     if (l.up === 1 && l.down === 1) return g(Y, 'beau-frère', 'belle-sœur', 'beau-frère/belle-sœur') + ' (conjoint' + g(Y, '', 'e', '·e') + ' de ' + relQ + ')';
     if (l.up === 1 && l.down === 0) return g(Y, 'beau-père', 'belle-mère', 'beau-parent') + ' (conjoint' + g(Y, '', 'e', '·e') + ' du parent)';
-    return g(Y, 'conjoint', 'conjointe', 'conjoint·e') + ' de ' + (Q.sex === 'F' ? 'la ' : Q.sex === 'M' ? 'le ' : '') + relQ + (l.down === 2 && l.up === 2 ? '' : '') + ' (par alliance)';
+    return g(Y, 'conjoint', 'conjointe', 'conjoint·e') + (Q.sex === 'F' ? ' de la ' : Q.sex === 'M' ? ' du ' : ' de ') + relQ + ' (par alliance)';
   }
 
   return {

@@ -54,6 +54,12 @@
     }
     async putRecord(store, rec) { if (!this.available) return; const tx = this.db.transaction(store, 'readwrite'); tx.objectStore(store).put(rec); await txDone(tx); }
     async deleteRecord(store, id) { if (!this.available) return; const tx = this.db.transaction(store, 'readwrite'); tx.objectStore(store).delete(id); await txDone(tx); }
+    async getMeta(key) {
+      if (!this.available) return this.mem.meta[key];
+      const tx = this.db.transaction('meta', 'readonly');
+      const r = await reqP(tx.objectStore('meta').get(key));
+      return r ? r.value : undefined;
+    }
     async setMeta(key, value) {
       this.mem.meta[key] = value;
       if (!this.available) return;
