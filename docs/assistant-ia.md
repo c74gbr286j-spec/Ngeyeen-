@@ -18,9 +18,9 @@ Le relais garde la clé sur le serveur. L’application ne la voit jamais.
 1. Ouvrez **supabase.com**, connectez-vous et ouvrez votre projet Ngèyeen.
 2. Dans le menu de gauche, touchez **Edge Functions**, puis **Deploy a new function** et **Via Editor**.
 3. Nommez la fonction exactement : `assistant`
-4. Effacez le code d’exemple, puis collez **tout** le contenu de ce fichier :
-   https://raw.githubusercontent.com/c74gbr286j-spec/Ngeyeen-/main/supabase/functions/assistant/index.ts
-   (sur iPhone : ouvrez le lien, touchez longuement le texte, **Tout sélectionner**, puis **Copier**).
+4. Effacez le code d’exemple. Ouvrez ensuite cette page et touchez le gros bouton **Copier le code** :
+   https://c74gbr286j-spec.github.io/Ngeyeen-/copier-assistant.html
+   Revenez dans l’éditeur Supabase, touchez longuement, puis **Coller**.
 5. Touchez **Deploy function**.
 
 ## Étape 3 : ajouter les secrets
