@@ -6,17 +6,56 @@
 })(typeof self !== 'undefined' ? self : this, function (Core) {
   'use strict';
 
+  // Ordre d'affichage dans le sélecteur ; les clés historiques sont conservées (préférences existantes).
   const MODES = {
-    all: 'Arbre familial général',
-    focus: 'Vue centrée sur une personne',
+    all: 'Arbre général',
+    branch: 'Famille par famille',
+    unions: 'Vue par union',
+    circle: 'Vue centrée',
+    generation: 'Par génération',
     ancestors: 'Ascendance',
     descendants: 'Descendance',
+    path: 'Chemin de parenté',
+    focus: 'Lignée directe',
     close: 'Famille proche',
     paternal: 'Branche paternelle',
     maternal: 'Branche maternelle',
-    byUnion: 'Descendance par union',
+    byUnion: 'Descendance d’une union',
     marriages: 'Relations matrimoniales',
+    subset: 'Réponse de l’assistant',
   };
+  const isEnded = (u) => u.status === 'ended';
+  const isExUnion = (u) => u.status === 'ended' && u.endReason !== 'death';
+
+  // Cercle familial : parents, partenaires, enfants, frères et sœurs, puis on élargit d'un cran à chaque niveau.
+  function circleSet(G, focus, radius) {
+    const dist = new Map([[focus, 0]]);
+    let frontier = [focus];
+    for (let r = 1; r <= radius; r++) {
+      const next = [];
+      const add = (id) => { if (!dist.has(id) && G.isActive(id)) { dist.set(id, r); next.push(id); } };
+      for (const x of frontier) {
+        for (const p of G.parents(x)) add(p);
+        for (const c of G.children(x)) add(c);
+        for (const u of G.unionsOf(x)) add(G.partnerIn(u, x));
+        for (const p of G.parents(x)) for (const c of G.children(p)) add(c);
+      }
+      frontier = next;
+    }
+    return dist;
+  }
+
+  // Niveaux de génération par rapport à un ancêtre de référence (conjoints alignés sur leur partenaire)
+  function generationLevels(G, rootId) {
+    const gf = G.generationsFrom([rootId]);
+    const levels = new Map();
+    for (const [id, v] of gf) levels.set(id, { level: v.min, min: v.min, max: v.max, multi: v.min !== v.max, blood: true });
+    for (const [id, v] of gf) for (const u of G.unionsOf(id)) {
+      const p = G.partnerIn(u, id);
+      if (!levels.has(p)) levels.set(p, { level: v.min, min: v.min, max: v.min, multi: false, blood: false });
+    }
+    return levels;
+  }
 
   /* ---------- personnes visibles ---------- */
   function visibleSet(G, o) {
@@ -30,6 +69,7 @@
       }
     };
     const isEx = (u) => u.status === 'ended' && u.endReason !== 'death';
+    const keep = new Set([focus, ...(o.mode === 'path' || o.mode === 'subset' ? (o.mode === 'path' ? o.pathIds : o.subsetIds) || [] : [])]);
     switch (focus ? o.mode : 'all') {
       case 'ancestors':
         set = new Set([focus, ...G.ancestors(focus, N).keys()]);
@@ -86,12 +126,35 @@
       case 'marriages':
         for (const u of G.activeUnions()) { if (!o.showEx && isEx(u)) continue; u.partners.forEach((x) => set.add(x)); }
         break;
+      case 'circle':
+        set = new Set(circleSet(G, focus, o.radius || 1).keys());
+        break;
+      case 'unions': {
+        set.add(focus);
+        for (const u of G.unionsOf(focus)) {
+          if (!o.showEx && isEx(u)) continue;
+          set.add(G.partnerIn(u, focus));
+        }
+        for (const c of G.children(focus)) set.add(c);
+        break;
+      }
+      case 'generation': {
+        const lv = generationLevels(G, o.genRoot && G.isActive(o.genRoot) ? o.genRoot : focus);
+        for (const [id, v] of lv) if (o.genLevel == null || o.genLevel === '' || v.min === +o.genLevel || v.max === +o.genLevel) set.add(id);
+        break;
+      }
+      case 'branch': case 'path': case 'subset': {
+        const src = o.mode === 'branch' ? o.branchIds : o.mode === 'path' ? o.pathIds : o.subsetIds;
+        for (const id of src || []) if (G.isActive(id)) set.add(id);
+        if (!set.size) set.add(focus);
+        break;
+      }
       default:
         for (const p of G.activePersons()) set.add(p.id);
     }
     // filtres d'affichage (ne modifient jamais les données)
-    if (!o.showDeceased) for (const id of [...set]) { const p = G.person(id); if (p.status === 'deceased' && id !== focus) set.delete(id); }
-    if (!o.showEx) {
+    if (!o.showDeceased) for (const id of [...set]) { const p = G.person(id); if (p.status === 'deceased' && !keep.has(id)) set.delete(id); }
+    if (!o.showEx && o.mode !== 'path') {
       // retirer les personnes présentes uniquement en tant qu'anciens partenaires (divorce / séparation)
       for (const id of [...set]) {
         if (id === focus) continue;
@@ -117,6 +180,13 @@
       }
       for (const h of hidden) set.delete(h);
     }
+    // générations masquées (numérotation globale, 0 = plus ancienne)
+    if (o.genFrom != null || o.genTo != null) {
+      const gens = G.generations();
+      for (const id of [...set]) { const l = gens.get(id); if (keep.has(id)) continue; if ((o.genFrom != null && l < o.genFrom) || (o.genTo != null && l > o.genTo)) set.delete(id); }
+    }
+    // branches masquées
+    if (o.hideIds && o.hideIds.size) for (const id of [...set]) if (o.hideIds.has(id) && !keep.has(id)) set.delete(id);
     return set;
   }
 
@@ -125,8 +195,10 @@
     o = o || {};
     const W = o.nodeWidth || 120, H = o.rowHeight || 190, GAP = o.gap || 26, FAM_GAP = o.familyGap || 60;
     const set = ids instanceof Set ? ids : new Set(ids);
-    const gen = G.generations([...set]);
-    const unions = G.activeUnions().filter((u) => set.has(u.partners[0]) && set.has(u.partners[1]) && (o.showEx !== false || !(u.status === 'ended' && u.endReason !== 'death')));
+    let gen = G.generations([...set]);
+    if (o.genOverride) { const g2 = new Map(gen); for (const id of set) if (o.genOverride.has(id)) g2.set(id, o.genOverride.get(id)); gen = g2; }
+    const unions = o.hideUnions ? [] : G.activeUnions().filter((u) => set.has(u.partners[0]) && set.has(u.partners[1]) && (o.showEx !== false || !isExUnion(u)) && !(o.hideEndedUnions && isEnded(u)));
+    const birthKey = (id) => { const p = G.person(id); const k = Core.dateKey(p.birth && p.birth.date); return k == null ? 1e9 : k; };
     const partnersOf = new Map();
     for (const u of unions) for (const id of u.partners) { if (!partnersOf.has(id)) partnersOf.set(id, []); partnersOf.get(id).push(G.partnerIn(u, id)); }
     const layers = new Map();
@@ -180,7 +252,8 @@
       if (placed.has(b)) return; placed.add(b);
       order.get(b.level).push(b);
       const kids = [];
-      for (const m of b.members) for (const c of childrenIn(m)) kids.push(blockOf.get(c));
+      // frères et sœurs regroupés et rangés par ordre de naissance
+      for (const m of b.members) for (const c of childrenIn(m).sort((x, y) => birthKey(x) - birthKey(y))) kids.push(blockOf.get(c));
       for (const k of kids) visit(k);
     };
     for (const l of levels) for (const b of blocksAt(l)) visit(b);
@@ -252,7 +325,7 @@
     const edges = [];
     for (const n of unionNodes) for (const pid of n.union.partners) edges.push({ id: 'E:' + n.union.id + ':' + pid, source: pid, target: n.id, kind: 'partner', union: n.union });
     for (const id of set) {
-      const links = G.parentLinks(id).filter((f) => set.has(f.parent));
+      const links = G.parentLinks(id).filter((f) => set.has(f.parent) && !(o.hideSecondary && f.kind && f.kind !== 'biological' && f.kind !== 'unknown'));
       const u = G.unionForChild(id);
       const viaUnion = u && unionPos.has(u.id) && u.partners.every((p) => links.some((f) => f.parent === p));
       for (const f of links) {
@@ -267,9 +340,110 @@
     if (o.orientation === 'horizontal') {
       for (const p of pos.values()) { const t = p.x; p.x = p.y * 1.35; p.y = t * 0.62; }
       for (const n of unionNodes) { const t = n.x; n.x = n.y * 1.35; n.y = t * 0.62; }
-    }
+    } else if (o.orientation === 'radial') radialize(G, set, gen, pos, unionNodes, H, W + GAP);
     return { positions: pos, unionNodes, edges, generations: gen, levels: levels.length };
   }
 
-  return { MODES, visibleSet, layout };
+  // Vue radiale (éventail) : les plus anciens au centre, chaque génération sur un cercle plus grand.
+  // Chaque personne reçoit un secteur proportionnel à sa descendance visible : les descendants restent
+  // dans le secteur de leurs ancêtres, ce qui évite les longs traits qui traversent le cercle.
+  function radialize(G, set, gen, pos, unionNodes, H, slot) {
+    const ids = [...set].filter((id) => pos.has(id));
+    if (!ids.length) return;
+    const lvl = (id) => gen.get(id) || 0;
+    const birth = (id) => { const p = G.person(id); const k = Core.dateKey(p.birth && p.birth.date); return k == null ? 1e9 : k; };
+    const kids = new Map(ids.map((id) => [id, []]));
+    const attached = new Set();
+    // parent « d'arbre » : le parent visible le plus ancien
+    for (const id of ids) {
+      const ps = G.parents(id).filter((p) => set.has(p)).sort((a, b) => lvl(a) - lvl(b) || (pos.get(a).x - pos.get(b).x));
+      if (ps.length) { kids.get(ps[0]).push(id); attached.add(id); }
+    }
+    for (const arr of kids.values()) arr.sort((a, b) => birth(a) - birth(b) || pos.get(a).x - pos.get(b).x);
+    // conjoints sans parents visibles : placés juste à côté de leur conjoint
+    const spouseOf = new Map();
+    for (const id of ids) {
+      if (attached.has(id)) continue;
+      const host = G.unionsOf(id).map((u) => G.partnerIn(u, id)).find((p) => set.has(p) && attached.has(p));
+      if (host) { spouseOf.set(id, host); attached.add(id); }
+    }
+    for (const [sp, host] of spouseOf) {
+      for (const arr of kids.values()) { const i = arr.indexOf(host); if (i >= 0) { arr.splice(i + 1, 0, sp); break; } }
+    }
+    const roots = ids.filter((id) => !attached.has(id)).sort((a, b) => pos.get(a).x - pos.get(b).x);
+    const weight = new Map();
+    const w = (id) => { if (weight.has(id)) return weight.get(id); weight.set(id, 1); const v = Math.max(1, kids.get(id).reduce((t, c) => t + w(c), 0)); weight.set(id, v); return v; };
+    const total = roots.reduce((t, r) => t + w(r), 0);
+    const levels = [...new Set(ids.map(lvl))].sort((a, b) => a - b);
+    const minR = (slot * total) / (2 * Math.PI);
+    const radius = new Map();
+    let r = roots.length <= 1 && lvl(roots[0]) === levels[0] ? 0 : Math.max(H, minR * 0.5);
+    for (const l of levels) { radius.set(l, r); r = Math.max(r + H * 0.95, minR * (l === levels[0] ? 0.75 : 1)); }
+    const place = (id, a0, a1) => {
+      const ang = (a0 + a1) / 2 - Math.PI / 2;
+      const rr = radius.get(lvl(id));
+      pos.set(id, Object.assign(pos.get(id), { x: Math.cos(ang) * rr, y: Math.sin(ang) * rr }));
+      let a = a0;
+      const sum = kids.get(id).reduce((t, c) => t + w(c), 0) || 1;
+      for (const c of kids.get(id)) { const da = (a1 - a0) * w(c) / sum; place(c, a, a + da); a += da; }
+    };
+    let a = 0;
+    for (const rt of roots) { const da = 2 * Math.PI * w(rt) / total; place(rt, a, a + da); a += da; }
+    // points d'union : entre les deux partenaires, légèrement vers l'extérieur (côté des enfants)
+    for (const n of unionNodes) {
+      const [pa, pb] = n.union.partners.map((id) => pos.get(id));
+      if (!pa || !pb) continue;
+      const mx = (pa.x + pb.x) / 2, my = (pa.y + pb.y) / 2, d = Math.hypot(mx, my);
+      if (d < 1) { n.x = mx; n.y = my + H * 0.3; continue; }
+      n.x = mx + (mx / d) * H * 0.3; n.y = my + (my / d) * H * 0.3;
+    }
+  }
+
+  /* ---------- vue par union : chaque union dans son propre espace ---------- */
+  function unionsLayout(G, focus, o) {
+    o = o || {};
+    const W = o.nodeWidth || 120, H = o.rowHeight || 190, GAP = o.gap || 26;
+    const positions = new Map(), unionNodes = [], edges = [], groups = [];
+    positions.set(focus, { x: 0, y: 0 });
+    const us = G.unionsOf(focus).filter((u) => (o.showEx !== false || !isExUnion(u)) && !(o.hideEndedUnions && isEnded(u)));
+    const birthKey = (id) => { const p = G.person(id); const k = Core.dateKey(p.birth && p.birth.date); return k == null ? 1e9 : k; };
+    const used = new Set();
+    const cols = [];
+    us.forEach((u, i) => {
+      const partner = G.partnerIn(u, focus);
+      const kids = G.childrenOfUnion(u).filter((k) => !used.has(k)).sort((a, b) => birthKey(a) - birthKey(b));
+      kids.forEach((k) => used.add(k));
+      cols.push({ u, partner, kids, i });
+    });
+    const rest = G.children(focus).filter((k) => !used.has(k)).sort((a, b) => birthKey(a) - birthKey(b));
+    if (rest.length) cols.push({ u: null, partner: null, kids: rest, i: cols.length });
+    const colW = (c) => Math.max(2, c.kids.length) * (W + GAP);
+    const total = cols.reduce((t, c) => t + colW(c), 0) + Math.max(0, cols.length - 1) * GAP * 2;
+    let x = -total / 2;
+    const placedPartner = new Set();
+    for (const c of cols) {
+      const w = colW(c), cx = x + w / 2;
+      const yDot = H * 1.3, yKids = H * 2.3;
+      const gid = 'G:' + (c.u ? c.u.id : 'rest');
+      const members = [];
+      if (c.u) {
+        const nid = 'U:' + c.u.id;
+        unionNodes.push({ id: nid, union: c.u, x: cx, y: yDot, parent: gid });
+        if (!placedPartner.has(c.partner)) { positions.set(c.partner, { x: x + W / 2, y: yDot, parent: gid }); placedPartner.add(c.partner); members.push(c.partner); }
+        edges.push({ id: 'E:' + c.u.id + ':' + focus, source: focus, target: nid, kind: 'partner', union: c.u });
+        edges.push({ id: 'E:' + c.u.id + ':' + c.partner, source: c.partner, target: nid, kind: 'partner', union: c.u });
+      }
+      c.kids.forEach((k, j) => {
+        positions.set(k, { x: x + (j + 0.5) * (W + GAP) + (w - Math.max(1, c.kids.length) * (W + GAP)) / 2, y: yKids, parent: gid });
+        members.push(k);
+        const f = G.parentLinks(k).find((l) => l.parent === focus);
+        edges.push({ id: 'C:' + (c.u ? c.u.id : 'rest') + ':' + k, source: c.u ? 'U:' + c.u.id : focus, target: k, kind: 'child', filiation: f, kindLabel: f && f.kind !== 'biological' && f.kind !== 'unknown' && f.kind ? 'other' : 'biological' });
+      });
+      groups.push({ id: gid, union: c.u, index: c.i, partner: c.partner, members, kids: c.kids });
+      x += w + GAP * 2;
+    }
+    return { positions, unionNodes, edges, groups, generations: new Map(), levels: 3 };
+  }
+
+  return { MODES, visibleSet, layout, unionsLayout, circleSet, generationLevels };
 });

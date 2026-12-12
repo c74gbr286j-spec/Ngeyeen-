@@ -1,12 +1,12 @@
 /* Généalogie familiale — interface. Toutes les vues lisent et écrivent le graphe persistant. */
 {
 'use strict';
-const C = window.GenCore, LY = window.GenLayout, GED = window.GenGedcom, DEMO = window.GenDemo, ST = window.GenStore;
+const C = window.GenCore, LY = window.GenLayout, GED = window.GenGedcom, DEMO = window.GenDemo, ST = window.GenStore, BR = window.GenBranches, AS = window.GenAssistant;
 const { fullName, formatDate, formatDateInput, parseDateInput, dateKey, yearOf } = C;
 
 /* =========================================================== état */
 const DEFAULT_COLORS = { current: '#2e9e5b', divorce: '#d64545', death: '#8e5bc8', separation: '#e98b2a', other: '#9aa3ad', filiation: '#9aa3ad', alive: '#2e9e5b', deceased: '#8b9096', unknown: '#e98b2a' };
-const DEFAULT_SETTINGS = { theme: 'auto', colors: DEFAULT_COLORS, refId: null, familyName: '', dismissedDup: [], tree: { mode: 'all', gens: 4, orientation: 'vertical', showEx: true, showDeceased: true, highlight: true, legend: false } };
+const DEFAULT_SETTINGS = { theme: 'auto', colors: DEFAULT_COLORS, refId: null, familyName: '', dismissedDup: [], branches: [], tree: { mode: 'all', gens: 4, orientation: 'vertical', showEx: true, showDeceased: true, highlight: true, legend: false, radius: 1, density: 'normal', minimap: true, autoCollapse: true, hideEndedUnions: false, hideUnions: false, hideSecondary: false, genFrom: null, genTo: null, hiddenBranches: [], genRoot: null, genLevel: '', branchId: null, pathA: null, pathB: null, pathIndex: 0 } };
 const S = {
   G: new C.FamilyGraph(), local: new ST.LocalStore(), cloud: null, settings: structuredClone(DEFAULT_SETTINGS),
   history: [], view: 'accueil', tree: { focus: null, collapsed: new Set(), unionId: null, selected: null }, cy: null,
@@ -31,7 +31,11 @@ const I = {
   dup: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="8" cy="9" r="3.2"/><circle cx="16" cy="9" r="3.2"/><path d="M2.5 20c.6-3 2.7-4.8 5.5-4.8M21.5 20c-.6-3-2.7-4.8-5.5-4.8"/></svg>',
   check: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l8 3v6c0 4.5-3.4 8-8 9-4.6-1-8-4.5-8-9V6z"/><path d="M8.5 12l2.5 2.5 4.5-5"/></svg>',
   center: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="3"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></svg>',
-  full: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>',
+  full: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="4" y="6" width="16" height="12" rx="2"/><path d="M9 10l-2 2 2 2M15 10l2 2-2 2"/></svg>',
+  expand: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>',
+  chat: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5h16v11H9l-5 4z"/><path d="M8 9h8M8 12h5"/></svg>',
+  copy: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3"/></svg>',
+  send: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h13M13 6l6 6-6 6"/></svg>',
   zin: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 6v12M6 12h12"/></svg>',
   zout: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 12h12"/></svg>',
   rot: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M20 12a8 8 0 1 1-2.3-5.7"/><path d="M20 4v5h-5"/></svg>',
@@ -189,10 +193,12 @@ async function startApp() {
     if (remoteSettings && (!meta.settings || (remoteSettings.savedAt || '') > (S.settings.savedAt || ''))) { S.settings = mergeSettings(remoteSettings); applyTheme(); S.local.setMeta('settings', S.settings); }
     const r = await S.cloud.reconcile(S.G, S.local);
     if (r.pulled) { toast(r.pulled + ' élément(s) récupéré(s) depuis votre compte'); rerender(); }
+    if (S.cloud.status === 'ok' || S.cloud.status === 'syncing') recordCensus();
     return;
   }
   S.cloud = new ST.CloudSync(() => rerender(), (s, d) => renderSync(s, d));
   renderSync(S.local.available ? 'local' : 'nolocal');
+  if (!(window.claude && window.claude.use)) recordCensus();
   if (window.claude && window.claude.use) {
     window.claude.use('downloads').then((d) => { S.downloads = d; }).catch(() => {});
     if (await S.cloud.init()) {
@@ -207,6 +213,7 @@ function mergeSettings(s) {
   const o = Object.assign(structuredClone(DEFAULT_SETTINGS), s || {});
   o.colors = Object.assign({}, DEFAULT_COLORS, (s && s.colors) || {});
   o.tree = Object.assign({}, DEFAULT_SETTINGS.tree, (s && s.tree) || {});
+  o.branches = Array.isArray(s && s.branches) ? s.branches : [];
   return o;
 }
 function saveSettings() {
@@ -253,7 +260,7 @@ const isDark = () => { const t = document.documentElement.getAttribute('data-the
 matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { if (S.view === 'arbre') drawTree(true); });
 
 /* =========================================================== routage */
-const VIEWS = ['accueil', 'arbre', 'membres', 'chronologie', 'parametres'];
+const VIEWS = ['accueil', 'arbre', 'assistant', 'membres', 'chronologie', 'parametres'];
 function route() {
   closeAllSheets();
   const v = location.hash.slice(1);
@@ -270,7 +277,7 @@ function rerender() {
   rerenderPending = true;
   requestAnimationFrame(() => {
     rerenderPending = false;
-    if (S.view === 'arbre') drawTree(); else if (!main.contains(document.activeElement) || document.activeElement === document.body) render(); else renderSoft();
+    if (S.view === 'arbre') drawTree(); else if (S.view === 'assistant') { ASST.engine = null; } else if (!main.contains(document.activeElement) || document.activeElement === document.body) render(); else renderSoft();
     for (const s of sheets) s.refresh && s.refresh();
   });
 }
@@ -279,7 +286,8 @@ function render() {
   if (!S.ready) return;
   if (S.view !== 'arbre' && S.cy) { S.cy.destroy(); S.cy = null; }
   main.classList.toggle('full', S.view === 'arbre');
-  ({ accueil: renderHome, arbre: renderTree, membres: renderMembers, chronologie: renderChrono, parametres: renderSettings })[S.view]();
+  main.classList.toggle('chatview', S.view === 'assistant');
+  ({ accueil: renderHome, arbre: renderTree, assistant: renderAssistant, membres: renderMembers, chronologie: renderChrono, parametres: renderSettings })[S.view]();
 }
 wireOpen(main);
 $('#fab').onclick = () => openPersonForm(null);
@@ -299,17 +307,25 @@ function renderHome() {
   const hist = S.history.slice(0, 6);
   main.innerHTML = `<div class="hero"><div class="row" style="align-items:center;gap:16px">${ref ? avatar(ref, 76) : ''}<div class="grow"><h1 style="margin:0">${ref ? 'Bonjour, ' + esc(ref.givenNames || fullName(ref)) : 'Votre famille'}</h1><p style="margin:4px 0 0">${st.persons} membres sur ${st.generations} générations${st.oldestBirth ? ', depuis ' + st.oldestBirth : ''}.</p></div></div>
     <div class="row">${ref ? `<button class="btn" data-open="${esc(ref.id)}">${I.user} Ma fiche</button>` : `<button class="btn" id="h-ref">${I.user} Indiquer qui je suis</button>`}<button class="btn" id="h-tree">${I.tree} Voir l’arbre</button><button class="btn accent" id="h-add">${I.plus} Ajouter une personne</button></div>${heroDeco()}</div>
+  ${S.settings.v2BackupSeen ? '' : `<section class="card notice" style="margin-top:14px"><h3 style="margin-top:0">Nouvelle version de Ngèyeen</h3><p class="small">Assistant familial, branches « famille par famille » et nouveaux modes d’affichage. Aucune donnée n’a été modifiée. Par précaution, enregistrez une sauvegarde complète (avec les photos) et gardez-la en lieu sûr.</p><div class="row"><button class="btn primary" id="h-bk">${I.dl} Télécharger ma sauvegarde complète</button><button class="btn" id="h-chk">Vérifier mes données</button><button class="btn ghost" id="h-bkx">Plus tard</button></div></section>`}
   <div class="stats">
     ${[['Membres', st.persons], ['Générations', st.generations], ['Vivants', st.alive], ['Décédés', st.deceased], ['Unions', st.unions], ['Unions actuelles', st.currentUnions]].map(([l, v]) => `<div class="stat"><b>${v}</b><span>${l}</span></div>`).join('')}
   </div>
   <section><h2>Outils</h2><div class="actions">
+    <button class="action" id="a-asst">${I.chat}<span>Assistant familial</span></button>
     <button class="action" id="a-rel">${I.link}<span>Calculer un lien de parenté</span></button>
+    <button class="action" id="a-br">${I.tree}<span>Branches familiales</span></button>
     <button class="action" id="a-dup">${I.dup}<span>Doublons possibles</span></button>
     <button class="action" id="a-chk">${I.check}<span>Vérifier la cohérence</span></button>
     <button class="action" id="a-hist">${I.hist}<span>Historique des modifications</span></button>
   </div></section>
   <section><h2>Dernières modifications</h2>${hist.length ? `<div class="card"><ul class="tl">${hist.map((h) => `<li><span class="when">${esc(new Date(h.at).toLocaleString('fr-FR', { dateStyle: 'medium', timeStyle: 'short' }))}</span><br>${esc(h.summary)}</li>`).join('')}</ul></div>` : '<p class="muted">Aucune modification pour l’instant.</p>'}</section>`;
   $('#h-tree').onclick = () => go('arbre');
+  $('#a-asst').onclick = () => go('assistant');
+  $('#a-br').onclick = openBranches;
+  const bk = $('#h-bk'); if (bk) bk.onclick = () => { exportJson(); S.settings.v2BackupSeen = true; saveSettings(); };
+  const bkx = $('#h-bkx'); if (bkx) bkx.onclick = () => { S.settings.v2BackupSeen = true; saveSettings(); render(); };
+  const hc = $('#h-chk'); if (hc) hc.onclick = openCensus;
   $('#h-add').onclick = () => openPersonForm(null);
   const hr = $('#h-ref'); if (hr) hr.onclick = () => pickPerson({ title: 'Qui êtes-vous ?', allowCreate: true, onPick: (id) => { S.settings.refId = id; saveSettings(); render(); } });
   $('#a-rel').onclick = () => openRelCalc(S.settings.refId);
@@ -382,6 +398,7 @@ function personSheetHtml(p) {
   return `<div class="fiche-head">${avatar(p, 96)}<div class="grow"><div class="row" style="gap:6px">${statusBadge(p)}${ref === id ? '<span class="badge">Moi</span>' : ''}</div><p style="margin:6px 0 0;font-size:17px">${esc(lifeSpan(p))}</p>${ref && ref !== id && S.G.isActive(ref) ? `<p class="small muted" style="margin:2px 0 0">${esc(shortRel(ref, id))}</p>` : ''}</div></div>
   <div class="counts"><span><b>${cnt.children}</b> enfant${cnt.children > 1 ? 's' : ''}</span><span><b>${cnt.grandchildren}</b> petit${cnt.grandchildren > 1 ? 's' : ''}-enfant${cnt.grandchildren > 1 ? 's' : ''}</span><span><b>${cnt.unions}</b> union${cnt.unions > 1 ? 's' : ''}</span><span><b>${cnt.descendants}</b> descendant${cnt.descendants > 1 ? 's' : ''}</span></div>
   <div class="row"><button class="btn primary small" data-addrel>${I.plus} Ajouter une relation</button><button class="btn small" data-showtree>${I.tree} Voir dans l’arbre</button><button class="btn small" data-relcalc>${I.link} Lien de parenté</button>${ref !== id ? `<button class="btn small ghost" data-setref>${I.user} C’est moi</button>` : ''}</div>
+  ${(() => { const bl = BR.membership(G, branchesList(), id); return bl.length ? `<div class="block"><h3>Branches</h3><div class="chips">${bl.map((b) => `<button class="chip" data-brshow="${esc(b.id)}">${I.tree}<span>${esc(b.name)}</span></button>`).join('')}</div><p class="small muted">Une seule fiche, présente dans ${bl.length} branche${bl.length > 1 ? 's' : ''}.</p></div>` : ''; })()}
   <div class="block"><h3>Informations</h3><div class="card small">${facts.map(([k, v]) => `<div class="row" style="justify-content:space-between;padding:3px 0"><span class="muted">${esc(k)}</span><span style="text-align:right">${esc(v)}</span></div>`).join('')}</div></div>
   <div class="block"><h3>Parents</h3>${pl.length ? `<div class="chips">${pl.map((f) => `<span class="row" style="gap:4px">${chip(f.parent, (G.person(f.parent).sex === 'M' ? 'Père' : G.person(f.parent).sex === 'F' ? 'Mère' : 'Parent') + (f.kind !== 'biological' ? ' · ' + C.FILIATION_KIND_LABEL[f.kind] : ''))}<button class="icon-btn" style="width:36px;height:36px" data-unlink="${esc(f.id)}" aria-label="Retirer ce lien de filiation">${I.x}</button></span>`).join('')}</div>` : '<p class="muted small">Aucun parent enregistré.</p>'}<button class="btn small" data-add="parent" style="margin-top:8px">${I.plus} Ajouter un parent</button></div>
   <div class="block"><h3>Unions et partenaires</h3>${unionsHtml || '<p class="muted small">Aucune union enregistrée.</p>'}<button class="btn small" data-add="partner" style="margin-top:8px">${I.plus} Ajouter une union</button></div>
@@ -438,7 +455,8 @@ function wireSheet(s, p) {
     if (await confirmDialog('Retirer ce lien de filiation ?', esc(fullName(S.G.person(f.parent))) + ' ne sera plus enregistré·e comme parent de ' + esc(fullName(S.G.person(f.child))) + '. Les deux fiches sont conservées.', 'Retirer le lien', true)) act(() => S.G.deleteFiliation(f.id), 'Lien retiré');
   }));
   $('[data-addrel]', el).onclick = () => chooseRelationType(id);
-  $('[data-showtree]', el).onclick = () => { closeAllSheets(); S.tree.focus = id; if (S.settings.tree.mode === 'all') S.tree.pendingCenter = id; else S.settings.tree.mode = 'focus'; S.tree.selected = id; go('arbre'); };
+  $$('[data-brshow]', el).forEach((b) => (b.onclick = () => { closeAllSheets(); const T = S.settings.tree; T.mode = 'branch'; T.branchId = b.dataset.brshow; S.tree.selected = id; S.tree.pendingCenter = id; saveSettings(); go('arbre'); }));
+  $('[data-showtree]', el).onclick = () => { closeAllSheets(); S.tree.focus = id; if (S.settings.tree.mode === 'all') { S.tree.pendingCenter = id; for (const a of [...S.tree.collapsed]) if (S.G.isAncestor(a, id)) S.tree.collapsed.delete(a); } else if (!['circle', 'focus', 'close', 'unions', 'ancestors', 'descendants'].includes(S.settings.tree.mode)) S.settings.tree.mode = 'circle'; S.tree.selected = id; go('arbre'); };
   $('[data-relcalc]', el).onclick = () => openRelCalc(S.settings.refId && S.settings.refId !== id ? S.settings.refId : null, id);
   const sr = $('[data-setref]', el); if (sr) sr.onclick = () => { S.settings.refId = id; saveSettings(); toast(fullName(p) + ' est maintenant votre personne de référence'); s.refresh(); };
   $('[data-del]', el).onclick = async () => {
@@ -793,41 +811,129 @@ function openTrash() {
 }
 
 /* =========================================================== arbre (Cytoscape) */
+/* =========================================================== arbre : modes, options, filtres */
+const DENSITY = {
+  compact: { W: 82, H: 130, GAP: 14, FAM: 34, node: 42, focus: 54, font: 10, maxw: 84 },
+  normal: { W: 120, H: 190, GAP: 26, FAM: 60, node: 62, focus: 76, font: 12, maxw: 118 },
+  detailed: { W: 156, H: 230, GAP: 30, FAM: 70, node: 70, focus: 84, font: 12.5, maxw: 150 },
+};
+const MODE_HELP = {
+  all: 'Toutes les branches et générations. Touchez une personne pour replier ou déplier sa descendance.',
+  branch: 'Une branche à la fois. Une personne peut appartenir à plusieurs branches sans être dupliquée.',
+  unions: 'Chaque union de la personne dans son propre espace, avec les enfants de cette union.',
+  circle: 'La personne au centre avec ses proches. Élargissez le cercle avec « + ».',
+  generation: 'Les membres rangés par génération à partir d’un ancêtre de référence.',
+  ancestors: 'Tous les ancêtres de la personne, sur le nombre de générations choisi.',
+  descendants: 'Tous les descendants de la personne, sur le nombre de générations choisi.',
+  path: 'Uniquement les personnes nécessaires pour comprendre le lien entre deux personnes.',
+  subset: 'Uniquement les membres cités dans une réponse de l’assistant.',
+};
+const GEN_MODES = new Set(['focus', 'ancestors', 'descendants', 'paternal', 'maternal', 'byUnion']);
+function branchesList() { return (S.settings.branches || []).map((b) => BR.normalize(b)); }
+function currentBranch() { const T = S.settings.tree; return branchesList().find((b) => b.id === T.branchId) || branchesList()[0] || null; }
+function pathState() {
+  const T = S.settings.tree, G = S.G;
+  const a = T.pathA && G.isActive(T.pathA) ? T.pathA : null, b = T.pathB && G.isActive(T.pathB) ? T.pathB : null;
+  if (!a || !b) return { a, b, rels: [], r: null };
+  const rels = G.relationships(a, b);
+  const idx = Math.min(Math.max(0, T.pathIndex || 0), Math.max(0, rels.length - 1));
+  return { a, b, rels, r: rels[idx] || null, idx };
+}
 function renderTree() {
   if (S.cy) { S.cy.destroy(); S.cy = null; }
   const T = S.settings.tree;
   const G = S.G;
   if (!S.tree.focus || !G.isActive(S.tree.focus)) S.tree.focus = (S.settings.refId && G.isActive(S.settings.refId)) ? S.settings.refId : (G.activePersons()[0] || {}).id || null;
+  if (T.mode === 'subset' && !(S.tree.subset && S.tree.subset.length)) T.mode = 'all';
   const f = S.tree.focus ? G.person(S.tree.focus) : null;
-  main.innerHTML = `<div class="treewrap" id="tw">
+  const pbtn = (id, ph, attr) => { const p = id && G.person(id); return `<button class="btn small" ${attr}>${p ? avatar(p, 26) : I.user}<span>${p ? esc(fullName(p)) : ph}</span></button>`; };
+  let extra = '';
+  if (T.mode === 'circle') extra = `<span class="pill"><button class="icon-btn sm" id="t-rminus" aria-label="Réduire le cercle" ${T.radius <= 1 ? 'disabled' : ''}>${I.zout}</button><span class="small">Cercle ${T.radius}</span><button class="icon-btn sm" id="t-rplus" aria-label="Élargir le cercle" ${T.radius >= 6 ? 'disabled' : ''}>${I.zin}</button></span>`;
+  if (T.mode === 'branch') { const b = currentBranch(); extra = branchesList().length ? `<label class="sr" for="t-branch">Branche</label><select id="t-branch">${branchesList().map((x) => `<option value="${esc(x.id)}" ${b && b.id === x.id ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select><button class="btn small" id="t-brdir">Répertoire</button>` : `<button class="btn small primary" id="t-brdir">Créer des branches</button>`; }
+  if (T.mode === 'generation') {
+    const root = T.genRoot && G.isActive(T.genRoot) ? T.genRoot : S.tree.focus;
+    const lv = root ? LY.generationLevels(G, root) : new Map();
+    const max = Math.max(0, ...[...lv.values()].map((v) => v.max));
+    extra = pbtn(root, 'Ancêtre', 'id="t-groot" title="Ancêtre de référence"') + `<label class="sr" for="t-glevel">Génération</label><select id="t-glevel"><option value="">Toutes les générations</option>${Array.from({ length: max + 1 }, (_, i) => `<option value="${i}" ${String(T.genLevel) === String(i) ? 'selected' : ''}>${i === 0 ? 'Ancêtre (génération 0)' : 'Génération ' + i + (i === 1 ? ' (enfants)' : i === 2 ? ' (petits-enfants)' : '')}</option>`).join('')}</select>`;
+  }
+  if (T.mode === 'path') {
+    const ps = pathState();
+    extra = pbtn(ps.a, 'Personne A', 'id="t-pa"') + pbtn(ps.b, 'Personne B', 'id="t-pb"') + (ps.rels.length > 1 ? `<span class="pill"><button class="icon-btn sm" id="t-pprev" aria-label="Chemin précédent">${I.prev}</button><span class="small">Lien ${ps.idx + 1}/${ps.rels.length}</span><button class="icon-btn sm" id="t-pnext" aria-label="Chemin suivant">${I.next}</button></span>` : '');
+  }
+  if (T.mode === 'all') extra = `<button class="btn small" id="t-collapse">${S.tree.collapsed.size ? 'Déplier tout' : 'Replier les branches'}</button>`;
+  if (T.mode === 'subset') extra = `<span class="small muted">${S.tree.subset.length} membres</span><button class="btn small" id="t-subx">Quitter</button>`;
+  const usesFocus = !['all', 'branch', 'path', 'subset', 'marriages', 'generation'].includes(T.mode);
+  main.innerHTML = `<div class="treewrap dens-${esc(T.density)}" id="tw">
     <div class="tbar">
       <label class="sr" for="t-mode">Mode de visualisation</label>
-      <select id="t-mode">${Object.entries(LY.MODES).map(([k, v]) => `<option value="${k}" ${T.mode === k ? 'selected' : ''}>${v}</option>`).join('')}</select>
-      <button class="btn small" id="t-focus" title="Personne centrale">${f ? avatar(f, 26) : I.user}<span>${f ? esc(fullName(f)) : 'Choisir'}</span></button>
-      <label class="sr" for="t-gen">Générations visibles</label>
-      <select id="t-gen">${[1, 2, 3, 4, 5, 6, 8, 10, 99].map((n) => `<option value="${n}" ${T.gens === n ? 'selected' : ''}>${n === 99 ? 'Toutes générations' : n + ' génération' + (n > 1 ? 's' : '')}</option>`).join('')}</select>
+      <select id="t-mode">${Object.entries(LY.MODES).filter(([k]) => k !== 'subset' || T.mode === 'subset').map(([k, v]) => `<option value="${k}" ${T.mode === k ? 'selected' : ''}>${v}</option>`).join('')}</select>
+      ${usesFocus ? pbtn(S.tree.focus, 'Choisir', 'id="t-focus" title="Personne centrale"') : ''}
+      ${extra}
+      ${GEN_MODES.has(T.mode) ? `<label class="sr" for="t-gen">Générations visibles</label><select id="t-gen">${[1, 2, 3, 4, 5, 6, 8, 10, 15, 99].map((n) => `<option value="${n}" ${T.gens === n ? 'selected' : ''}>${n === 99 ? 'Toutes générations' : n + ' génération' + (n > 1 ? 's' : '')}</option>`).join('')}</select>` : ''}
       <button class="btn small" id="t-find" aria-label="Localiser un membre">${I.search}<span class="wide">Localiser</span></button>
-      <button class="btn small" id="t-filters" aria-expanded="false">Filtres</button>
+      <button class="btn small" id="t-filters">Filtres${activeFilterCount() ? ' (' + activeFilterCount() + ')' : ''}</button>
+      <button class="btn small" id="t-view">Affichage</button>
     </div>
+    <div class="thelp small muted" id="t-help">${esc(MODE_HELP[T.mode] || '')}</div>
     <div id="cy" role="img" aria-label="Arbre généalogique interactif. Utilisez la liste des membres pour une navigation au clavier."></div>
-    <div class="tctl"><button class="icon-btn" id="t-zin" aria-label="Zoomer">${I.zin}</button><button class="icon-btn" id="t-zout" aria-label="Dézoomer">${I.zout}</button><button class="icon-btn" id="t-center" aria-label="Recentrer">${I.center}</button><button class="icon-btn" id="t-orient" aria-label="Basculer vertical / horizontal">${I.rot}</button><button class="icon-btn" id="t-full" aria-label="Plein écran">${I.full}</button><button class="icon-btn" id="t-leg" aria-label="Légende">${I.legend}</button></div>
+    <div class="tctl"><button class="icon-btn" id="t-zin" aria-label="Zoomer">${I.zin}</button><button class="icon-btn" id="t-zout" aria-label="Dézoomer">${I.zout}</button><button class="icon-btn" id="t-fit" aria-label="Zoom automatique : tout voir">${I.full}</button><button class="icon-btn" id="t-center" aria-label="Recentrer sur la personne">${I.center}</button><button class="icon-btn" id="t-full" aria-label="Plein écran">${I.expand}</button><button class="icon-btn" id="t-leg" aria-label="Légende" aria-pressed="${!!T.legend}">${I.legend}</button></div>
+    <canvas class="minimap ${T.minimap ? '' : 'hide'}" id="t-mini" width="240" height="160" aria-label="Mini-carte : touchez pour vous déplacer"></canvas>
     <div class="legend card ${T.legend ? '' : 'hide'}" id="t-legend">${legendHtml()}</div>
     <div class="sel hide" id="t-sel"></div>
     <div class="treeempty hide" id="t-empty"></div>
   </div>`;
-  $('#t-mode').onchange = (e) => { T.mode = e.target.value; S.tree.collapsed.clear(); saveSettings(); drawTree(true); };
-  $('#t-gen').onchange = (e) => { T.gens = +e.target.value; saveSettings(); drawTree(true); };
-  $('#t-focus').onclick = () => pickPerson({ title: 'Personne centrale', allowCreate: false, onPick: (id) => { S.tree.focus = id; S.tree.unionId = null; renderTree(); } });
-  $('#t-find').onclick = () => pickPerson({ title: 'Localiser un membre', allowCreate: false, onPick: locate });
-  $('#t-filters').onclick = openTreeFilters;
-  $('#t-zin').onclick = () => S.cy && S.cy.animate({ zoom: { level: S.cy.zoom() * 1.3, renderedPosition: { x: S.cy.width() / 2, y: S.cy.height() / 2 } } }, { duration: 200 });
-  $('#t-zout').onclick = () => S.cy && S.cy.animate({ zoom: { level: S.cy.zoom() / 1.3, renderedPosition: { x: S.cy.width() / 2, y: S.cy.height() / 2 } } }, { duration: 200 });
-  $('#t-center').onclick = () => centerOn(S.tree.selected || S.tree.focus, true);
-  $('#t-orient').onclick = () => { T.orientation = T.orientation === 'vertical' ? 'horizontal' : 'vertical'; saveSettings(); drawTree(true); };
-  $('#t-leg').onclick = () => { T.legend = !T.legend; saveSettings(); $('#t-legend').classList.toggle('hide', !T.legend); };
-  $('#t-full').onclick = toggleFull;
+  const on = (sel, fn) => { const el = $(sel); if (el) el.onclick = fn; };
+  $('#t-mode').onchange = (e) => {
+    T.mode = e.target.value; S.tree.collapsed.clear(); S.tree.autoCollapsed = false;
+    if (T.mode === 'path' && !T.pathA) T.pathA = S.settings.refId || S.tree.focus;
+    if (T.mode === 'generation' && !T.genRoot) T.genRoot = topAncestor(S.tree.focus);
+    saveSettings(); renderTree();
+    if (T.mode === 'path' && !T.pathB) setTimeout(() => $('#t-pb') && $('#t-pb').click(), 50);
+    if (T.mode === 'branch' && !branchesList().length) setTimeout(openBranches, 50);
+  };
+  const gs = $('#t-gen'); if (gs) gs.onchange = (e) => { T.gens = +e.target.value; saveSettings(); drawTree(true); };
+  on('#t-focus', () => pickPerson({ title: 'Personne centrale', allowCreate: false, onPick: (id) => { S.tree.focus = id; S.tree.unionId = null; renderTree(); } }));
+  on('#t-rminus', () => { T.radius = Math.max(1, T.radius - 1); saveSettings(); renderTree(); });
+  on('#t-rplus', () => { T.radius = Math.min(6, T.radius + 1); saveSettings(); renderTree(); });
+  const tb = $('#t-branch'); if (tb) tb.onchange = (e) => { T.branchId = e.target.value; saveSettings(); drawTree(true); };
+  on('#t-brdir', openBranches);
+  on('#t-groot', () => pickPerson({ title: 'Ancêtre de référence', allowCreate: false, onPick: (id) => { T.genRoot = id; T.genLevel = ''; saveSettings(); renderTree(); } }));
+  const gl = $('#t-glevel'); if (gl) gl.onchange = (e) => { T.genLevel = e.target.value; saveSettings(); drawTree(true); };
+  on('#t-pa', () => pickPerson({ title: 'Personne A', allowCreate: false, onPick: (id) => { T.pathA = id; T.pathIndex = 0; saveSettings(); renderTree(); } }));
+  on('#t-pb', () => pickPerson({ title: 'Personne B', allowCreate: false, onPick: (id) => { T.pathB = id; T.pathIndex = 0; saveSettings(); renderTree(); } }));
+  const stepPath = (d) => { const ps = pathState(); T.pathIndex = (ps.idx + d + ps.rels.length) % ps.rels.length; saveSettings(); renderTree(); };
+  on('#t-pprev', () => stepPath(-1)); on('#t-pnext', () => stepPath(1));
+  on('#t-collapse', () => { if (S.tree.collapsed.size) { S.tree.collapsed.clear(); S.tree.autoCollapsed = true; } else collapseAt(2); renderTree(); });
+  on('#t-subx', () => { T.mode = 'all'; S.tree.subset = null; saveSettings(); renderTree(); });
+  on('#t-find', () => pickPerson({ title: 'Localiser un membre', allowCreate: false, onPick: locate }));
+  on('#t-filters', openTreeFilters);
+  on('#t-view', openTreeView);
+  const zoomBy = (k) => S.cy && S.cy.animate({ zoom: { level: S.cy.zoom() * k, renderedPosition: { x: S.cy.width() / 2, y: S.cy.height() / 2 } } }, { duration: 200 });
+  on('#t-zin', () => zoomBy(1.3)); on('#t-zout', () => zoomBy(1 / 1.3));
+  on('#t-fit', () => S.cy && S.cy.animate({ fit: { eles: S.cy.elements(), padding: 40 } }, { duration: 300 }));
+  on('#t-center', () => centerOn(S.tree.selected || S.tree.focus, true));
+  on('#t-leg', () => { T.legend = !T.legend; saveSettings(); $('#t-legend').classList.toggle('hide', !T.legend); $('#t-leg').setAttribute('aria-pressed', T.legend); });
+  on('#t-full', toggleFull);
+  wireMinimap();
   S.tree.wrapped = false;
   drawTree(true);
+}
+// Ancêtre le plus ancien d'une personne (par la lignée paternelle si possible)
+function topAncestor(id) {
+  const G = S.G; if (!id) return null;
+  let cur = id;
+  for (let i = 0; i < 40; i++) { const ps = G.parents(cur); if (!ps.length) break; cur = (G.father(cur) || G.person(ps[0])).id; }
+  return cur;
+}
+// Repli progressif : on replie les personnes d'une génération donnée qui ont des enfants
+function collapseAt(level) {
+  const G = S.G, gens = G.generations();
+  for (const p of G.activePersons()) if (gens.get(p.id) === level && G.children(p.id).length) S.tree.collapsed.add(p.id);
+  S.tree.autoCollapsed = true;
+}
+function activeFilterCount() {
+  const T = S.settings.tree;
+  return [!T.showEx, !T.showDeceased, T.hideEndedUnions, T.hideUnions, T.hideSecondary, T.genFrom != null || T.genTo != null, (T.hiddenBranches || []).length].filter(Boolean).length;
 }
 function legendHtml() {
   const c = S.settings.colors;
@@ -835,24 +941,61 @@ function legendHtml() {
   const ring = (col, dash) => `<svg viewBox="0 0 38 14"><circle cx="19" cy="7" r="5.5" fill="none" stroke="${col}" stroke-width="2.6" ${dash ? `stroke-dasharray="${dash}"` : ''}/></svg>`;
   return `<ul>
     <li>${line(c.current)}⚭ Union actuelle</li><li>${line(c.divorce, '6 4')}⚮ Divorce</li><li>${line(c.death, '2 3')}† Union terminée par un décès</li><li>${line(c.separation, '9 4')}≠ Séparation</li><li>${line(c.filiation)}Filiation (pointillé : adoption, accueil)</li>
+    <li><svg viewBox="0 0 38 14"><circle cx="19" cy="7" r="5" fill="${c.current}"/></svg>Point d’union : les enfants du couple partent de ce point</li>
     <li>${ring(c.alive)}Vivant·e</li><li>${ring(c.deceased)}† Décédé·e (photo grisée)</li><li>${ring(c.unknown, '3 2')}? Statut inconnu</li>
-    <li><svg viewBox="0 0 38 14"><circle cx="19" cy="7" r="5.5" fill="#e0b040" opacity=".55"/></svg>Union entre apparentés (liens entre branches)</li></ul>`;
+    <li><svg viewBox="0 0 38 14"><circle cx="19" cy="7" r="5.5" fill="#e0b040" opacity=".55"/></svg>Union entre apparentés (liens entre branches)</li>
+    <li><svg viewBox="0 0 38 14"><circle cx="19" cy="7" r="5.5" fill="none" stroke="#c2410c" stroke-width="2.6" stroke-dasharray="2 2"/></svg>Plusieurs niveaux de génération (vue par génération)</li>
+    <li><svg viewBox="0 0 38 14"><circle cx="19" cy="7" r="6" fill="#f2c94c" opacity=".7"/></svg>Ancêtre commun (chemin de parenté)</li>
+    <li><svg viewBox="0 0 38 14"><circle cx="19" cy="7" r="5.5" fill="none" stroke="currentColor" stroke-width="2.6"/><text x="31" y="11" font-size="10" fill="currentColor">⊕</text></svg>⊕ branche repliée, avec le nombre de membres masqués</li></ul>`;
 }
 function openTreeFilters() {
   const T = S.settings.tree;
   const G = S.G, f = S.tree.focus;
   const us = f ? G.unionsOf(f) : [];
+  const maxGen = Math.max(0, ...G.generations().values());
+  const bl = branchesList();
+  const hidden = new Set(T.hiddenBranches || []);
+  const genOpts = (sel, none) => `<option value="">${none}</option>` + Array.from({ length: maxGen + 1 }, (_, i) => `<option value="${i}" ${sel === i ? 'selected' : ''}>Génération ${i + 1}</option>`).join('');
   const s = openSheet({ title: 'Filtres d’affichage', cls: 'dialog', body: `<p class="small muted">Ces filtres changent seulement l’affichage, jamais les données.</p>
-    <label class="check"><input type="checkbox" id="ff-ex" ${T.showEx ? 'checked' : ''}> Afficher les anciens conjoints (divorce, séparation)</label>
     <label class="check"><input type="checkbox" id="ff-dec" ${T.showDeceased ? 'checked' : ''}> Afficher les personnes décédées</label>
+    <label class="check"><input type="checkbox" id="ff-ex" ${T.showEx ? 'checked' : ''}> Afficher les anciens conjoints (divorce, séparation)</label>
+    <label class="check"><input type="checkbox" id="ff-ended" ${!T.hideEndedUnions ? 'checked' : ''}> Afficher les unions terminées (divorce, séparation, décès)</label>
+    <label class="check"><input type="checkbox" id="ff-unions" ${!T.hideUnions ? 'checked' : ''}> Afficher les liens matrimoniaux</label>
+    <label class="check"><input type="checkbox" id="ff-sec" ${!T.hideSecondary ? 'checked' : ''}> Afficher les relations secondaires (adoption, accueil, élevé·e par)</label>
     <label class="check"><input type="checkbox" id="ff-hl" ${T.highlight ? 'checked' : ''}> Mettre en évidence les connexions entre branches</label>
-    ${us.length > 1 ? `<label for="ff-u">Union affichée en mode « Descendance par union »</label><select id="ff-u">${us.map((u) => `<option value="${esc(u.id)}" ${S.tree.unionId === u.id ? 'selected' : ''}>${esc(fullName(G.person(G.partnerIn(u, f))))}</option>`).join('')}</select>` : ''}
-    ${S.tree.collapsed.size ? `<button class="btn small" id="ff-exp" style="margin-top:10px">Déplier toutes les branches (${S.tree.collapsed.size})</button>` : ''}`, foot: '<button class="btn primary" data-close>Appliquer</button>', onClose: () => {
+    <div class="grid2"><div><label for="ff-gf">Générations à partir de</label><select id="ff-gf">${genOpts(T.genFrom, 'La plus ancienne')}</select></div><div><label for="ff-gt">jusqu’à</label><select id="ff-gt">${genOpts(T.genTo, 'La plus récente')}</select></div></div>
+    ${bl.length ? `<h3 style="margin-top:14px">Branches affichées</h3>${bl.map((b) => `<label class="check"><input type="checkbox" data-brf="${esc(b.id)}" ${hidden.has(b.id) ? '' : 'checked'}> ${esc(b.name)}</label>`).join('')}<p class="small muted">Une personne présente dans une branche visible reste affichée.</p>` : ''}
+    ${us.length > 1 ? `<label for="ff-u">Union affichée en mode « Descendance d’une union »</label><select id="ff-u">${us.map((u) => `<option value="${esc(u.id)}" ${S.tree.unionId === u.id ? 'selected' : ''}>${esc(fullName(G.person(G.partnerIn(u, f))))}</option>`).join('')}</select>` : ''}
+    ${S.tree.collapsed.size ? `<button class="btn small" id="ff-exp" style="margin-top:10px">Déplier toutes les branches (${S.tree.collapsed.size})</button>` : ''}`, foot: '<button class="btn" id="ff-reset">Tout afficher</button><button class="btn primary" data-close>Appliquer</button>', onClose: () => {
     T.showEx = $('#ff-ex', s.el).checked; T.showDeceased = $('#ff-dec', s.el).checked; T.highlight = $('#ff-hl', s.el).checked;
+    T.hideEndedUnions = !$('#ff-ended', s.el).checked; T.hideUnions = !$('#ff-unions', s.el).checked; T.hideSecondary = !$('#ff-sec', s.el).checked;
+    const gf = $('#ff-gf', s.el).value, gt = $('#ff-gt', s.el).value;
+    T.genFrom = gf === '' ? null : +gf; T.genTo = gt === '' ? null : +gt;
+    T.hiddenBranches = $$('[data-brf]', s.el).filter((i) => !i.checked).map((i) => i.dataset.brf);
     const fu = $('#ff-u', s.el); if (fu) S.tree.unionId = fu.value;
-    saveSettings(); drawTree(true);
+    saveSettings(); renderTree();
   } });
-  const ex = $('#ff-exp', s.el); if (ex) ex.onclick = () => { S.tree.collapsed.clear(); ex.remove(); };
+  const ex = $('#ff-exp', s.el); if (ex) ex.onclick = () => { S.tree.collapsed.clear(); S.tree.autoCollapsed = true; ex.remove(); };
+  $('#ff-reset', s.el).onclick = () => {
+    for (const id of ['ff-ex', 'ff-dec', 'ff-ended', 'ff-unions', 'ff-sec']) $('#' + id, s.el).checked = true;
+    $('#ff-gf', s.el).value = ''; $('#ff-gt', s.el).value = '';
+    $$('[data-brf]', s.el).forEach((i) => (i.checked = true));
+  };
+}
+function openTreeView() {
+  const T = S.settings.tree;
+  const seg = (name, items, cur) => `<div class="seg" role="group" aria-label="${esc(name)}">${items.map(([k, l]) => `<button data-${name}="${k}" aria-pressed="${cur === k}">${l}</button>`).join('')}</div>`;
+  const s = openSheet({ title: 'Affichage de l’arbre', cls: 'dialog', body: `<p class="small muted">Vos choix sont mémorisés sur cet appareil et dans votre compte.</p>
+    <h3>Orientation</h3>${seg('orient', [['vertical', 'De haut en bas'], ['horizontal', 'De gauche à droite'], ['radial', 'Radiale']], T.orientation)}
+    <h3 style="margin-top:14px">Densité</h3>${seg('dens', [['compact', 'Compacte'], ['normal', 'Normale'], ['detailed', 'Détaillée']], T.density)}
+    <label class="check" style="margin-top:14px"><input type="checkbox" id="tv-mini" ${T.minimap ? 'checked' : ''}> Mini-carte de navigation</label>
+    <label class="check"><input type="checkbox" id="tv-auto" ${T.autoCollapse ? 'checked' : ''}> Replier automatiquement les grands arbres (plus de 300 personnes) dans l’arbre général</label>
+    <p class="small muted" style="margin-top:12px">Vous pouvez déplacer une personne du doigt pour mieux voir. « Réorganiser » remet chaque personne à sa place calculée.</p>`, foot: '<button class="btn" id="tv-re">Réorganiser</button><button class="btn primary" data-close>Fermer</button>', onClose: () => { saveSettings(); renderTree(); } });
+  $$('[data-orient]', s.el).forEach((b) => (b.onclick = () => { T.orientation = b.dataset.orient; $$('[data-orient]', s.el).forEach((x) => x.setAttribute('aria-pressed', x === b)); }));
+  $$('[data-dens]', s.el).forEach((b) => (b.onclick = () => { T.density = b.dataset.dens; $$('[data-dens]', s.el).forEach((x) => x.setAttribute('aria-pressed', x === b)); }));
+  $('#tv-mini', s.el).onchange = (e) => { T.minimap = e.target.checked; };
+  $('#tv-auto', s.el).onchange = (e) => { T.autoCollapse = e.target.checked; S.tree.autoCollapsed = false; if (!T.autoCollapse) S.tree.collapsed.clear(); };
+  $('#tv-re', s.el).onclick = () => { s.close(); };
 }
 async function toggleFull() {
   const tw = $('#tw');
@@ -889,19 +1032,25 @@ function nodeImage(p) {
 function cyStyle() {
   const c = S.settings.colors, dark = isDark();
   const ink = dark ? '#edf1f5' : '#1c2530', bg = dark ? '#0f1419' : '#f6f3ef';
+  const D = DENSITY[S.settings.tree.density] || DENSITY.normal;
   return [
-    { selector: 'node.person', style: { width: 62, height: 62, shape: 'ellipse', 'background-color': '#9ab', 'background-image': 'data(img)', 'background-fit': 'cover', 'background-clip': 'node', 'border-width': 4, 'border-color': c.unknown, 'border-style': 'dashed', label: 'data(label)', 'text-valign': 'bottom', 'text-halign': 'center', 'text-margin-y': 7, 'font-size': 12, 'font-weight': 600, 'font-family': 'Figtree, system-ui, sans-serif', color: ink, 'text-wrap': 'wrap', 'text-max-width': 118, 'line-height': 1.2, 'text-background-color': bg, 'text-background-opacity': 0.85, 'text-background-padding': 2, 'text-background-shape': 'roundrectangle', 'min-zoomed-font-size': 7, 'overlay-opacity': 0 } },
+    { selector: 'node.person', style: { width: D.node, height: D.node, shape: 'ellipse', 'background-color': '#9ab', 'background-image': 'data(img)', 'background-fit': 'cover', 'background-clip': 'node', 'border-width': D.node < 50 ? 3 : 4, 'border-color': c.unknown, 'border-style': 'dashed', label: 'data(label)', 'text-valign': 'bottom', 'text-halign': 'center', 'text-margin-y': 6, 'font-size': D.font, 'font-weight': 600, 'font-family': 'Figtree, system-ui, sans-serif', color: ink, 'text-wrap': 'wrap', 'text-max-width': D.maxw, 'line-height': 1.2, 'text-background-color': bg, 'text-background-opacity': 0.85, 'text-background-padding': 2, 'text-background-shape': 'roundrectangle', 'min-zoomed-font-size': 7, 'overlay-opacity': 0 } },
     { selector: 'node.alive', style: { 'border-color': c.alive, 'border-style': 'solid' } },
-    { selector: 'node.deceased', style: { 'border-color': c.deceased, 'border-style': 'double', 'border-width': 6, 'background-image-opacity': 0.8 } },
-    { selector: 'node.focus', style: { width: 76, height: 76, 'font-size': 13, 'font-weight': 800 } },
+    { selector: 'node.deceased', style: { 'border-color': c.deceased, 'border-style': 'double', 'border-width': D.node < 50 ? 4 : 6, 'background-image-opacity': 0.8 } },
+    { selector: 'node.focus', style: { width: D.focus, height: D.focus, 'font-size': D.font + 1, 'font-weight': 800 } },
     { selector: 'node.collapsed', style: { 'outline-width': 3, 'outline-color': c.filiation, 'outline-offset': 3 } },
+    { selector: 'node.multigen', style: { 'outline-width': 3, 'outline-color': '#c2410c', 'outline-style': 'dashed', 'outline-offset': 3 } },
+    { selector: 'node.common', style: { 'underlay-color': '#f2c94c', 'underlay-opacity': 0.7, 'underlay-padding': 10, 'underlay-shape': 'ellipse' } },
+    { selector: 'node.endpoint', style: { width: D.focus, height: D.focus, 'font-weight': 800 } },
     { selector: 'node.person:selected', style: { 'underlay-color': dark ? '#7cc0d4' : '#22566b', 'underlay-opacity': 0.35, 'underlay-padding': 9, 'underlay-shape': 'ellipse' } },
     { selector: 'node.union', style: { width: 18, height: 18, shape: 'ellipse', 'background-color': 'data(color)', 'border-width': 2, 'border-color': bg, label: 'data(sym)', 'font-size': 11, color: '#fff', 'text-valign': 'center', 'text-halign': 'center', 'font-weight': 700, 'overlay-opacity': 0 } },
     { selector: 'node.union.cons.hl', style: { 'underlay-color': '#e0b040', 'underlay-opacity': 0.55, 'underlay-padding': 8, 'underlay-shape': 'ellipse', width: 22, height: 22 } },
     { selector: 'node.person.pivot.hl', style: { 'underlay-color': '#e0b040', 'underlay-opacity': 0.35, 'underlay-padding': 7, 'underlay-shape': 'ellipse' } },
     { selector: 'node.union:selected', style: { 'underlay-color': ink, 'underlay-opacity': 0.25, 'underlay-padding': 6 } },
+    { selector: 'node.ugroup', style: { shape: 'round-rectangle', 'background-color': 'data(color)', 'background-opacity': 0.08, 'border-width': 2, 'border-color': 'data(color)', 'border-style': 'data(bstyle)', label: 'data(label)', 'text-valign': 'top', 'text-halign': 'center', 'text-margin-y': -6, 'font-size': 12, 'font-weight': 700, color: ink, 'text-wrap': 'wrap', 'text-max-width': 'data(tw)', padding: 18, 'overlay-opacity': 0 } },
     { selector: 'edge', style: { 'curve-style': 'taxi', 'taxi-direction': 'downward', 'taxi-turn': '50%', width: 2, 'line-color': c.filiation, 'target-arrow-shape': 'none', 'overlay-opacity': 0 } },
     { selector: 'edge.horizontal', style: { 'taxi-direction': 'rightward' } },
+    { selector: 'edge.radial', style: { 'curve-style': 'straight' } },
     { selector: 'edge.child.nonbio', style: { 'line-style': 'dashed', 'line-dash-pattern': [5, 4] } },
     { selector: 'edge.partner', style: { 'curve-style': 'straight', width: 3, 'line-color': 'data(color)' } },
     { selector: 'edge.partner.divorce', style: { 'line-style': 'dashed', 'line-dash-pattern': [7, 5] } },
@@ -910,66 +1059,196 @@ function cyStyle() {
     { selector: 'edge.partner.other, edge.partner.annulment', style: { 'line-style': 'dashed', 'line-dash-pattern': [4, 4] } },
     { selector: 'edge.partner.cons.hl', style: { width: 5 } },
     { selector: 'edge.marriagesmode', style: { 'curve-style': 'bezier' } },
+    { selector: 'edge.onpath', style: { width: 4 } },
     { selector: '.faded', style: { opacity: 0.18 } },
+    // niveau de détail : quand on dézoome beaucoup sur un grand arbre, pas de photos ni de noms (fluidité sur iPhone)
+    { selector: 'node.person.lod', style: { 'background-image': 'none', label: '', 'border-width': 6 } },
+    { selector: 'node.union.lod', style: { label: '' } },
   ];
+}
+// Ensemble des personnes de chaque branche masquée par les filtres
+function hiddenBranchIds() {
+  const T = S.settings.tree, bl = branchesList();
+  const hidden = new Set(T.hiddenBranches || []);
+  if (!hidden.size) return null;
+  const visibleIds = new Set();
+  for (const b of bl) if (!hidden.has(b.id)) for (const id of BR.members(S.G, b).keys()) visibleIds.add(id);
+  const out = new Set();
+  for (const b of bl) if (hidden.has(b.id)) for (const id of BR.members(S.G, b).keys()) if (!visibleIds.has(id)) out.add(id);
+  return out;
 }
 function drawTree(refit) {
   if (S.view !== 'arbre' || !$('#cy')) return;
   const G = S.G, T = S.settings.tree;
+  const D = DENSITY[T.density] || DENSITY.normal;
   const empty = $('#t-empty');
   if (!G.activePersons().length) { empty.classList.remove('hide'); empty.innerHTML = '<div><p>L’arbre est vide.</p><button class="btn primary" id="te-add">Ajouter une personne</button></div>'; $('#te-add').onclick = () => openPersonForm(null, { setRef: true }); if (S.cy) { S.cy.destroy(); S.cy = null; } return; }
   empty.classList.add('hide');
   if (typeof cytoscape !== 'function') { empty.classList.remove('hide'); empty.textContent = 'La bibliothèque de visualisation n’a pas pu être chargée.'; return; }
-  const opts = { mode: T.mode, focus: S.tree.focus, generations: T.gens, showEx: T.showEx, showDeceased: T.showDeceased, collapsed: S.tree.collapsed, unionId: S.tree.unionId };
+  // repli automatique des grands arbres (seulement l'affichage)
+  if (T.mode === 'all' && T.autoCollapse && !S.tree.autoCollapsed && !S.tree.collapsed.size && G.activePersons().length > 300) {
+    collapseAt(2);
+    toast('Grand arbre : branches repliées après 3 générations. Touchez une personne pour déplier sa descendance.');
+  }
+  const ps = T.mode === 'path' ? pathState() : null;
+  const br = T.mode === 'branch' ? currentBranch() : null;
+  const opts = {
+    mode: T.mode, focus: S.tree.focus, generations: T.gens, showEx: T.showEx, showDeceased: T.showDeceased, collapsed: S.tree.collapsed, unionId: S.tree.unionId,
+    radius: T.radius, genRoot: T.genRoot, genLevel: T.genLevel, genFrom: T.genFrom, genTo: T.genTo, hideIds: hiddenBranchIds(),
+    branchIds: br ? new Set(BR.members(G, br).keys()) : new Set(), pathIds: ps && ps.r ? G.relationshipPathIds(ps.r) : new Set([ps && ps.a, ps && ps.b].filter(Boolean)), subsetIds: new Set(S.tree.subset || []),
+  };
+  if (T.mode === 'branch' && !br) { empty.classList.remove('hide'); empty.innerHTML = '<div><p>Aucune branche n’est encore définie.</p><button class="btn primary" id="te-br">Créer des branches</button></div>'; $('#te-br').onclick = openBranches; if (S.cy) S.cy.elements().remove(); return; }
+  if (T.mode === 'path' && (!ps.a || !ps.b)) { empty.classList.remove('hide'); empty.innerHTML = '<div><p>Choisissez deux personnes pour voir le chemin qui les relie.</p></div>'; if (S.cy) S.cy.elements().remove(); return; }
   const vis = LY.visibleSet(G, opts);
   const marriages = T.mode === 'marriages';
-  const L = LY.layout(G, vis, { orientation: T.orientation, showEx: T.showEx });
-  const horiz = T.orientation === 'horizontal';
+  const horiz = T.orientation === 'horizontal', radial = T.orientation === 'radial';
+  let genLv = null;
+  const lopts = { orientation: T.orientation, showEx: T.mode === 'path' ? true : T.showEx, nodeWidth: D.W, rowHeight: D.H, gap: D.GAP, familyGap: D.FAM, hideUnions: T.hideUnions, hideEndedUnions: T.hideEndedUnions, hideSecondary: T.hideSecondary };
+  if (T.mode === 'generation') {
+    genLv = LY.generationLevels(G, T.genRoot && G.isActive(T.genRoot) ? T.genRoot : S.tree.focus);
+    lopts.genOverride = new Map([...genLv].map(([id, v]) => [id, v.level]));
+  }
+  let L;
+  if (T.mode === 'unions' && S.tree.focus) L = LY.unionsLayout(G, S.tree.focus, lopts);
+  else L = LY.layout(G, vis, lopts);
+  // en mode chemin : seules les unions utiles au lien
+  let pathUnions = null, common = new Set();
+  if (ps && ps.r) {
+    pathUnions = new Set();
+    if (ps.r.union) pathUnions.add(ps.r.union.id);
+    if (ps.r.link) { ps.r.link.ancestors.forEach((a) => common.add(a)); const anc = ps.r.link.ancestors; for (const u of G.activeUnions()) if (anc.includes(u.partners[0]) && anc.includes(u.partners[1])) pathUnions.add(u.id); }
+    if (ps.r.kind === 'alliance' && ps.r.path) for (let i = 0; i + 1 < ps.r.path.length; i++) for (const u of G.unionsOf(ps.r.path[i])) if (G.partnerIn(u, ps.r.path[i]) === ps.r.path[i + 1]) pathUnions.add(u.id);
+  }
+  const unionNodes = pathUnions ? L.unionNodes.filter((n) => pathUnions.has(n.union.id)) : L.unionNodes;
+  const unionIds = new Set(unionNodes.map((n) => n.id));
   const els = [];
   const pivots = new Set();
-  for (const n of L.unionNodes) if (T.highlight && G.unionIsConsanguine(n.union)) n.union.partners.forEach((x) => pivots.add(x));
-  for (const id of vis) {
-    const p = G.person(id);
-    const hiddenKids = S.tree.collapsed.has(id) ? [...G.descendants(id).keys()].filter((d) => !vis.has(d)).length : 0;
-    const label = fullName(p) + statusSym(p) + (lifeSpan(p) ? '\n' + lifeSpan(p) : '') + (hiddenKids ? '\n⊕ ' + hiddenKids + ' masqué' + (hiddenKids > 1 ? 's' : '') : '');
-    const pos = L.positions.get(id);
-    els.push({ group: 'nodes', data: { id, label, img: nodeImage(p), photo: p.photoId || '' }, position: { x: pos.x, y: pos.y }, classes: ['person', p.status || 'unknown', id === S.tree.focus ? 'focus' : '', hiddenKids ? 'collapsed' : '', pivots.has(id) ? 'pivot' : '', T.highlight ? 'hl' : ''].join(' ') });
+  for (const n of unionNodes) if (T.highlight && G.unionIsConsanguine(n.union)) n.union.partners.forEach((x) => pivots.add(x));
+  const drawn = T.mode === 'unions' ? new Set(L.positions.keys()) : vis;
+  if (L.groups) for (const gr of L.groups) {
+    const u = gr.union, state = u ? G.unionState(u) : 'other';
+    const yr = u && u.startDate ? ' ' + (u.startQual ? u.startQual + ' ' : '') + u.startDate.slice(0, 4) : '';
+    const lab = u ? (gr.index + 1) + '. ' + fullName(G.person(gr.partner)) + '\n' + STATE_SYMBOL[state] + ' ' + (C.UNION_TYPE_LABEL[u.type] || 'Union') + yr + ' · ' + STATE_LABEL[state].toLowerCase() + ' · ' + gr.kids.length + ' enfant' + (gr.kids.length > 1 ? 's' : '') : 'Enfants sans union enregistrée (' + gr.kids.length + ')';
+    els.push({ group: 'nodes', data: { id: gr.id, label: lab, color: u ? colorOf(state) : S.settings.colors.other, bstyle: u && u.status === 'ended' ? 'dashed' : 'solid', tw: Math.max(200, gr.kids.length * D.W) }, classes: 'ugroup' });
   }
-  for (const n of L.unionNodes) {
+  for (const id of drawn) {
+    const p = G.person(id);
+    if (!p) continue;
+    const hiddenKids = S.tree.collapsed.has(id) ? [...G.descendants(id).keys()].filter((d) => !vis.has(d)).length : 0;
+    const lv = genLv && genLv.get(id);
+    const details = T.density === 'detailed' ? [p.birth && p.birth.place ? '° ' + p.birth.place : ''].filter(Boolean).join('') : '';
+    const descCount = T.mode === 'unions' && G.parents(id).includes(S.tree.focus) ? G.descendants(id).size : 0;
+    const label = fullName(p) + statusSym(p) + (T.density !== 'compact' && lifeSpan(p) ? '\n' + lifeSpan(p) : '') + (details ? '\n' + details : '') + (hiddenKids ? '\n⊕ ' + hiddenKids + ' masqué' + (hiddenKids > 1 ? 's' : '') : '') + (lv && lv.multi ? '\n⇅ générations ' + lv.min + ' et ' + lv.max : '') + (descCount && G.children(id).length ? '\n' + descCount + ' descendant' + (descCount > 1 ? 's' : '') : '');
+    const pos = L.positions.get(id);
+    if (!pos) continue;
+    const data = { id, label, img: nodeImage(p), photo: p.photoId || '' };
+    if (pos.parent) data.parent = pos.parent;
+    els.push({ group: 'nodes', data, position: { x: pos.x, y: pos.y }, classes: ['person', p.status || 'unknown', id === S.tree.focus && T.mode !== 'path' && T.mode !== 'branch' && T.mode !== 'subset' ? 'focus' : '', hiddenKids ? 'collapsed' : '', pivots.has(id) ? 'pivot' : '', T.highlight ? 'hl' : '', lv && lv.multi ? 'multigen' : '', common.has(id) ? 'common' : '', ps && (id === ps.a || id === ps.b) ? 'endpoint' : ''].join(' ') });
+  }
+  for (const n of unionNodes) {
     const state = G.unionState(n.union);
     const cons = G.unionIsConsanguine(n.union);
-    els.push({ group: 'nodes', data: { id: n.id, union: n.union.id, sym: STATE_SYMBOL[state], color: colorOf(state) }, position: { x: n.x, y: n.y }, classes: ['union', state, cons ? 'cons' : '', T.highlight ? 'hl' : ''].join(' ') });
+    const data = { id: n.id, union: n.union.id, sym: STATE_SYMBOL[state], color: colorOf(state) };
+    if (n.parent) data.parent = n.parent;
+    els.push({ group: 'nodes', data, position: { x: n.x, y: n.y }, classes: ['union', state, cons ? 'cons' : '', T.highlight ? 'hl' : ''].join(' ') });
   }
   for (const e of L.edges) {
     if (marriages && e.kind === 'child') continue;
+    if ((String(e.source).startsWith('U:') && !unionIds.has(e.source)) || (String(e.target).startsWith('U:') && !unionIds.has(e.target))) continue;
     if (e.kind === 'partner') {
       const state = G.unionState(e.union);
       els.push({ group: 'edges', data: { id: e.id, source: e.source, target: e.target, color: colorOf(state) }, classes: ['partner', state, G.unionIsConsanguine(e.union) ? 'cons' : '', T.highlight ? 'hl' : '', marriages ? 'marriagesmode' : ''].join(' ') });
     } else {
       const nonbio = e.kindLabel === 'other' || (e.filiation && e.filiation.kind !== 'biological' && e.filiation.kind !== 'unknown');
-      els.push({ group: 'edges', data: { id: e.id, source: e.source, target: e.target }, classes: ['child', nonbio ? 'nonbio' : '', horiz ? 'horizontal' : ''].join(' ') });
+      els.push({ group: 'edges', data: { id: e.id, source: e.source, target: e.target }, classes: ['child', nonbio ? 'nonbio' : '', horiz ? 'horizontal' : '', radial ? 'radial' : '', ps ? 'onpath' : ''].join(' ') });
     }
   }
+  // en mode chemin sans union entre les parents : relier directement
+  if (ps && ps.r) for (const id of vis) for (const f of G.parentLinks(id)) {
+    if (!vis.has(f.parent)) continue;
+    if (els.some((x) => x.group === 'edges' && x.data.target === id && (x.data.source === f.parent || String(x.data.source).startsWith('U:')))) continue;
+    els.push({ group: 'edges', data: { id: 'PF:' + f.id, source: f.parent, target: id }, classes: 'child onpath' + (radial ? ' radial' : '') });
+  }
+  const big = drawn.size > 250;
   const prevZoom = S.cy && !refit ? { zoom: S.cy.zoom(), pan: S.cy.pan() } : null;
   if (!S.cy) {
-    S.cy = cytoscape({ container: $('#cy'), elements: [], style: cyStyle(), minZoom: 0.08, maxZoom: 3, wheelSensitivity: 0.25, boxSelectionEnabled: false, autoungrabify: false, selectionType: 'single', pixelRatio: 'auto', textureOnViewport: false, hideEdgesOnViewport: G.activePersons().length > 400 });
+    S.cy = cytoscape({ container: $('#cy'), elements: [], style: cyStyle(), minZoom: 0.04, maxZoom: 3, wheelSensitivity: 0.25, boxSelectionEnabled: false, autoungrabify: false, selectionType: 'single', pixelRatio: 'auto', textureOnViewport: drawn.size > 600, hideEdgesOnViewport: drawn.size > 400, motionBlur: false });
     bindCy(S.cy);
   } else S.cy.style(cyStyle());
   S.cy.batch(() => { S.cy.elements().remove(); S.cy.add(els); });
+  S.tree.big = big;
   if (marriages) {
     S.cy.layout({ name: 'cose', animate: false, nodeRepulsion: () => 9000, idealEdgeLength: () => 60, randomize: false, componentSpacing: 80, fit: true, padding: 40 }).run();
   }
   if (prevZoom) { S.cy.zoom(prevZoom.zoom); S.cy.pan(prevZoom.pan); }
-  else if (S.tree.pendingCenter && vis.has(S.tree.pendingCenter)) { const c = S.tree.pendingCenter; S.tree.pendingCenter = null; S.cy.zoom(1); centerOn(c, false); selectNode(c); }
-  else if (S.tree.focus && vis.has(S.tree.focus) && T.mode !== 'all' && !marriages) { S.cy.fit(S.cy.elements(), 50); if (S.cy.zoom() < 0.45) { S.cy.zoom(0.6); centerOn(S.tree.focus, false); } }
-  else { S.cy.fit(S.cy.elements(), 40); if (S.cy.zoom() < 0.3 && S.tree.focus && vis.has(S.tree.focus)) { S.cy.zoom(0.55); centerOn(S.tree.focus, false); } }
-  if (S.tree.selected && S.cy.$id(S.tree.selected).length) selectNode(S.tree.selected, true); else hideSel();
+  else if (S.tree.pendingCenter && drawn.has(S.tree.pendingCenter)) { const c = S.tree.pendingCenter; S.tree.pendingCenter = null; S.cy.zoom(1); centerOn(c, false); selectNode(c); }
+  else if (S.tree.focus && drawn.has(S.tree.focus) && T.mode !== 'all' && !marriages && T.mode !== 'branch') { S.cy.fit(S.cy.elements(), 50); if (S.cy.zoom() < 0.45) { S.cy.zoom(0.6); centerOn(S.tree.focus, false); } }
+  else { S.cy.fit(S.cy.elements(), 40); if (S.cy.zoom() < 0.3 && S.tree.focus && drawn.has(S.tree.focus) && T.mode === 'all') { S.cy.zoom(0.55); centerOn(S.tree.focus, false); } }
+  if (ps && ps.r && !prevZoom) { const z = S.cy.zoom() * 0.78; S.cy.zoom({ level: z, renderedPosition: { x: S.cy.width() / 2, y: 70 } }); }
+  if (S.tree.selected && S.cy.$id(S.tree.selected).length) selectNode(S.tree.selected, true); else if (ps && ps.r) showPathSel(ps); else hideSel();
+  updateLod(); drawMinimap();
+}
+function updateLod() {
+  if (!S.cy) return;
+  const on = S.tree.big && S.cy.zoom() < 0.32;
+  if (on === S.tree.lod) return;
+  S.tree.lod = on;
+  S.cy.batch(() => { if (on) S.cy.nodes('.person, .union').addClass('lod'); else S.cy.nodes('.lod').removeClass('lod'); });
+}
+function showPathSel(ps) {
+  const box = $('#t-sel'); if (!box) return;
+  const G = S.G, r = ps.r;
+  box.classList.remove('hide');
+  const anc = r.link && r.link.ancestors.length && r.link.up && r.link.down ? ' · ancêtre' + (r.link.ancestors.length > 1 ? 's' : '') + ' commun' + (r.link.ancestors.length > 1 ? 's' : '') + ' : ' + r.link.ancestors.map((a) => fullName(G.person(a))).join(' et ') : '';
+  box.innerHTML = `<div class="card"><div class="row" style="flex-wrap:nowrap"><div class="grow"><b>${esc(fullName(G.person(ps.b)))}</b> est ${esc(r.label + (r.side ? ' ' + r.side : ''))} de <b>${esc(fullName(G.person(ps.a)))}</b><div class="small muted">${esc({ sang: 'Lien de sang', union: 'Union', alliance: 'Lien par alliance' }[r.kind] || '')}${esc(anc)}${ps.rels.length > 1 ? ' · lien ' + (ps.idx + 1) + ' sur ' + ps.rels.length : ''}</div></div><button class="icon-btn" id="ts-x" aria-label="Fermer">${I.x}</button></div></div>`;
+  $('#ts-x').onclick = hideSel;
+}
+/* ----- mini-carte ----- */
+let miniRaf = 0;
+function drawMinimap() {
+  const cv = $('#t-mini');
+  if (!cv || !S.cy || !S.settings.tree.minimap) return;
+  cancelAnimationFrame(miniRaf);
+  miniRaf = requestAnimationFrame(() => {
+    if (!S.cy) return;
+    const ctx = cv.getContext('2d'), W = cv.width, H = cv.height;
+    ctx.clearRect(0, 0, W, H);
+    const bb = S.cy.elements().boundingBox();
+    if (!isFinite(bb.w) || bb.w <= 0) return;
+    const k = Math.min((W - 12) / Math.max(bb.w, 1), (H - 12) / Math.max(bb.h, 1));
+    const ox = (W - bb.w * k) / 2 - bb.x1 * k, oy = (H - bb.h * k) / 2 - bb.y1 * k;
+    cv._map = { k, ox, oy };
+    const c = S.settings.colors;
+    S.cy.nodes('.person').forEach((n) => { const p = n.position(); ctx.fillStyle = n.hasClass('deceased') ? c.deceased : n.hasClass('alive') ? c.alive : c.unknown; ctx.fillRect(p.x * k + ox - 1.5, p.y * k + oy - 1.5, 3, 3); });
+    const ex = S.cy.extent();
+    ctx.strokeStyle = isDark() ? '#7cc0d4' : '#22566b'; ctx.lineWidth = 2;
+    ctx.strokeRect(ex.x1 * k + ox, ex.y1 * k + oy, ex.w * k, ex.h * k);
+  });
+}
+function wireMinimap() {
+  const cv = $('#t-mini'); if (!cv) return;
+  const go2 = (e) => {
+    if (!S.cy || !cv._map) return;
+    const r = cv.getBoundingClientRect();
+    const pt = e.touches ? e.touches[0] : e;
+    const x = (pt.clientX - r.left) * (cv.width / r.width), y = (pt.clientY - r.top) * (cv.height / r.height);
+    const m = cv._map;
+    const mx = (x - m.ox) / m.k, my = (y - m.oy) / m.k;
+    const z = S.cy.zoom();
+    S.cy.pan({ x: S.cy.width() / 2 - mx * z, y: S.cy.height() / 2 - my * z });
+    e.preventDefault();
+  };
+  cv.addEventListener('pointerdown', (e) => { cv.setPointerCapture(e.pointerId); go2(e); cv._drag = true; });
+  cv.addEventListener('pointermove', (e) => { if (cv._drag) go2(e); });
+  cv.addEventListener('pointerup', () => { cv._drag = false; });
 }
 function bindCy(cy) {
   cy.on('tap', 'node.person', (e) => selectNode(e.target.id()));
   cy.on('dbltap', 'node.person', (e) => openPerson(e.target.id()));
   cy.on('tap', 'node.union', (e) => showUnionSel(e.target.data('union')));
   cy.on('tap', (e) => { if (e.target === cy) { hideSel(); cy.elements().removeClass('faded'); } });
+  cy.on('viewport', () => { drawMinimap(); updateLod(); });
+  cy.on('dragfree', 'node', () => drawMinimap());
 }
 function centerOn(id, animate) {
   if (!S.cy || !id) return;
@@ -978,15 +1257,24 @@ function centerOn(id, animate) {
   if (animate) S.cy.animate({ center: { eles: n }, zoom: Math.max(S.cy.zoom(), 0.85) }, { duration: 350, easing: 'ease-in-out-cubic' });
   else S.cy.center(n);
 }
+// Localiser une personne dans n'importe quel mode
 function locate(id) {
+  const G = S.G, T = S.settings.tree;
   if (!S.cy || !S.cy.$id(id).length) {
-    // la personne n'est pas visible dans ce mode : on la prend comme centre
+    // d'abord : déplier les branches repliées qui la cachent et lever les filtres qui la masquent
+    for (const a of [...S.tree.collapsed]) if (G.isAncestor(a, id)) S.tree.collapsed.delete(a);
+    if (!T.showDeceased && G.person(id).status === 'deceased') T.showDeceased = true;
+    if (T.mode === 'all' && (T.genFrom != null || T.genTo != null)) { T.genFrom = null; T.genTo = null; }
+    if (T.mode !== 'all') {
+      // la personne n'est pas dans cette vue : vue centrée sur elle
+      toast(fullName(G.person(id)) + ' n’apparaît pas dans cette vue : affichage centré sur elle.');
+      T.mode = 'circle';
+    }
     S.tree.focus = id;
-    if (S.settings.tree.mode !== 'all') S.settings.tree.mode = 'focus';
-    if (!S.settings.tree.showDeceased && S.G.person(id).status === 'deceased') S.settings.tree.showDeceased = true;
     S.tree.selected = id;
+    S.tree.pendingCenter = id;
+    saveSettings();
     renderTree();
-    setTimeout(() => centerOn(id, true), 50);
     return;
   }
   S.tree.selected = id;
@@ -1005,15 +1293,16 @@ function selectNode(id, quiet) {
   box.classList.remove('hide');
   box.innerHTML = `<div class="card"><div class="row" style="flex-wrap:nowrap">${avatar(p, 48)}<div class="grow"><b>${esc(fullName(p))}</b><div class="small muted">${esc(lifeSpan(p))}${S.settings.refId && S.settings.refId !== id && G.isActive(S.settings.refId) ? ' · ' + esc(shortRel(S.settings.refId, id).replace('Pour vous : ', '')) : ''}</div></div><button class="icon-btn" id="ts-x" aria-label="Fermer">${I.x}</button></div>
   ${us.length ? `<div class="row" style="margin-top:8px;flex-wrap:nowrap"><button class="icon-btn" id="ts-up" aria-label="Union précédente" ${us.length < 2 ? 'disabled' : ''}>${I.prev}</button><span class="grow small" style="text-align:center">Union ${idx + 1}/${us.length} : <b>${esc(fullName(G.person(G.partnerIn(us[idx], id))))}</b><br><span class="muted">${STATE_SYMBOL[G.unionState(us[idx])]} ${esc(STATE_LABEL[G.unionState(us[idx])])}</span></span><button class="icon-btn" id="ts-un" aria-label="Union suivante" ${us.length < 2 ? 'disabled' : ''}>${I.next}</button></div>` : ''}
-  <div class="row" style="margin-top:8px"><button class="btn small primary" data-open="${esc(id)}">Fiche</button><button class="btn small" id="ts-c">${I.center} Centrer ici</button>${G.children(id).length ? `<button class="btn small" id="ts-col">${collapsed ? 'Déplier' : 'Replier'} la descendance</button>` : ''}${us.length ? `<button class="btn small" id="ts-bu">Descendance de cette union</button>` : ''}</div></div>`;
+  <div class="row" style="margin-top:8px"><button class="btn small primary" data-open="${esc(id)}">Fiche</button><button class="btn small" id="ts-c">${I.center} Centrer ici</button>${G.children(id).length ? `<button class="btn small" id="ts-col">${collapsed ? 'Déplier' : 'Replier'} la descendance</button>` : ''}${us.length ? `<button class="btn small" id="ts-bu">Vue par union</button>` : ''}<button class="btn small" id="ts-path">${I.link} Chemin avec…</button></div></div>`;
   wireOpenOnce(box);
   $('#ts-x').onclick = () => { hideSel(); S.cy.$(':selected').unselect(); };
   $('#ts-c').onclick = () => { S.tree.focus = id; renderTree(); };
   const col = $('#ts-col'); if (col) col.onclick = () => { if (collapsed) S.tree.collapsed.delete(id); else S.tree.collapsed.add(id); drawTree(false); };
   const step = (d) => { const u = us[(idx + d + us.length) % us.length]; S.tree.unionCursor = u.id; highlightUnion(u.id); selectNode(id, true); };
+  $('#ts-path').onclick = () => pickPerson({ title: 'Chemin de parenté avec…', allowCreate: false, onPick: (b) => { const T = S.settings.tree; T.mode = 'path'; T.pathA = id; T.pathB = b; T.pathIndex = 0; S.tree.selected = null; saveSettings(); renderTree(); } });
   const up = $('#ts-up'); if (up) up.onclick = () => step(-1);
   const un = $('#ts-un'); if (un) un.onclick = () => step(1);
-  const bu = $('#ts-bu'); if (bu) bu.onclick = () => { S.tree.focus = id; S.tree.unionId = us[idx].id; S.settings.tree.mode = 'byUnion'; saveSettings(); renderTree(); };
+  const bu = $('#ts-bu'); if (bu) bu.onclick = () => { S.tree.focus = id; S.tree.unionId = us[idx].id; S.settings.tree.mode = 'unions'; S.tree.selected = null; saveSettings(); renderTree(); };
   if (!quiet && us.length) highlightUnion(us[idx].id, true);
 }
 function wireOpenOnce(el) { if (!el._wired) { wireOpen(el); el._wired = true; } }
@@ -1043,6 +1332,262 @@ function showUnionSel(uid) {
 function hideSel() { const b = $('#t-sel'); if (b) b.classList.add('hide'); }
 document.addEventListener('fullscreenchange', () => setTimeout(() => S.cy && S.cy.resize(), 100));
 
+/* =========================================================== assistant familial */
+// Conversations gardées uniquement sur cet appareil (IndexedDB), jamais envoyées en ligne.
+const ASST = { convs: null, cur: null, engine: null, engineKey: '' };
+function asstEngine() {
+  const key = (S.settings.refId || '') + '|' + JSON.stringify(S.settings.branches || []).length;
+  if (!ASST.engine || ASST.engineKey !== key || ASST.engineG !== S.G) { ASST.engine = AS.createAssistant(S.G, { refId: S.settings.refId, branches: branchesList() }); ASST.engineKey = key; ASST.engineG = S.G; }
+  return ASST.engine;
+}
+async function asstLoad() {
+  if (ASST.convs) return;
+  try { const v = await S.local.getMeta('assistantConversations'); ASST.convs = Array.isArray(v) ? v : []; } catch (e) { ASST.convs = []; }
+}
+function asstSave() {
+  // on garde les 50 conversations les plus récentes
+  ASST.convs.sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || ''));
+  ASST.convs.length = Math.min(ASST.convs.length, 50);
+  S.local.setMeta('assistantConversations', ASST.convs).catch(() => {});
+}
+function asstCurrent() {
+  let c = ASST.convs.find((x) => x.id === ASST.cur);
+  if (!c) { c = { id: C.uid('cv'), title: 'Nouvelle conversation', createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(), msgs: [], ctx: {} }; ASST.cur = c.id; }
+  return c;
+}
+function segHtml(seg) {
+  if (typeof seg === 'string') return esc(seg);
+  if (seg.b != null) return '<b>' + esc(seg.b) + '</b>';
+  if (seg.p) { const p = S.G.person(seg.p); return p && !p.deletedAt ? `<button class="plink" data-pl="${esc(seg.p)}">${esc(fullName(p))}</button>` : '<span class="muted">(personne retirée)</span>'; }
+  return '';
+}
+function answerHtml(a, mi) {
+  const out = [];
+  let inList = false;
+  for (const l of a.lines) {
+    const h = l.s.map(segHtml).join('');
+    if (l.t === 'li') { if (!inList) { out.push('<ul>'); inList = true; } out.push('<li>' + h + '</li>'); continue; }
+    if (inList) { out.push('</ul>'); inList = false; }
+    out.push(l.t === 'h' ? '<h4>' + h + '</h4>' : l.t === 'note' ? '<p class="note">' + h + '</p>' : '<p>' + h + '</p>');
+  }
+  if (inList) out.push('</ul>');
+  if (a.choices) out.push('<div class="choices">' + a.choices.map((c, i) => `<button class="pitem" data-choice="${mi}:${i}">${avatar(S.G.person(c.pid) || { id: c.pid }, 40)}<span class="grow"><span class="nm">${esc(c.label)}</span><br><span class="ds">${esc(c.detail)}</span></span></button>`).join('') + '</div>');
+  const acts = (a.actions || []).map((x, i) => `<button class="btn small" data-act="${mi}:${i}">${x.kind === 'path' ? I.link : x.kind === 'open' ? I.user : I.tree} ${esc(x.label)}</button>`);
+  if (a.ids && a.ids.length > 1 && !(a.actions || []).some((x) => x.kind === 'subset')) acts.push(`<button class="btn small" data-act="${mi}:subset">${I.tree} Afficher ces ${a.ids.length} membres</button>`);
+  out.push(`<div class="row acts">${acts.join('')}<button class="btn small ghost" data-copy="${mi}" aria-label="Copier la réponse">${I.copy} Copier</button></div>`);
+  return out.join('');
+}
+function renderAssistant() {
+  if (!ASST.convs) { main.innerHTML = '<p class="muted">Chargement…</p>'; asstLoad().then(() => { if (S.view === 'assistant') renderAssistant(); }); return; }
+  const conv = asstCurrent();
+  const ref = S.settings.refId && S.G.isActive(S.settings.refId) ? S.G.person(S.settings.refId) : null;
+  const sugg = AS.SUGGESTIONS.map((q) => q.includes('…') ? suggestFill(q) : q).filter(Boolean).slice(0, 8);
+  main.innerHTML = `<div class="chat">
+    <div class="chathead"><div class="grow"><h1 style="margin:0;font-size:24px">Assistant familial</h1><p class="small muted" style="margin:2px 0 0">Calculé sur votre appareil. Rien n’est envoyé à l’extérieur.</p></div>
+      <button class="btn small" id="as-hist">${I.hist}<span class="wide">Historique</span></button><button class="btn small primary" id="as-new">${I.plus}<span class="wide">Nouvelle</span></button></div>
+    <div class="msgs" id="as-msgs" aria-live="polite">
+      ${conv.msgs.length ? '' : `<div class="card"><p style="margin-top:0">Posez une question sur votre famille. Je réponds uniquement avec les informations enregistrées, j’explique chaque lien et je vous demande de préciser quand plusieurs personnes portent le même nom.</p>${ref ? `<p class="small muted">Vous êtes <b>${esc(fullName(ref))}</b> : « mon », « ma », « mes » désignent vos liens.</p>` : `<p class="small muted">Astuce : indiquez qui vous êtes (fiche → « C’est moi ») pour poser des questions comme « mon lien avec… ».</p>`}</div>`}
+      ${conv.msgs.map((m, i) => m.role === 'user' ? `<div class="msg me">${esc(m.display || m.text)}</div>` : `<div class="msg bot">${answerHtml(m.answer, i)}</div>`).join('')}
+    </div>
+    <div class="sugg" id="as-sugg">${sugg.map((q) => `<button class="chipq" data-q="${esc(q)}">${esc(q)}</button>`).join('')}</div>
+    <form class="chatbar" id="as-form"><label for="as-in" class="sr">Votre question</label><input id="as-in" autocomplete="off" enterkeyhint="send" placeholder="Ex. : Qui est Aminata ?"><button class="icon-btn send" aria-label="Envoyer">${I.send}</button></form>
+  </div>`;
+  const box = $('#as-msgs');
+  box.scrollTop = box.scrollHeight;
+  $('#as-form').onsubmit = (e) => { e.preventDefault(); const v = $('#as-in').value.trim(); if (v) asstAsk(v); };
+  $('#as-new').onclick = () => { ASST.cur = null; renderAssistant(); setTimeout(() => $('#as-in').focus(), 50); };
+  $('#as-hist').onclick = openAsstHistory;
+  $$('[data-q]').forEach((b) => (b.onclick = () => asstAsk(b.dataset.q)));
+  box.onclick = (e) => {
+    const pl = e.target.closest('[data-pl]'); if (pl) { personMenu(pl.dataset.pl, conv); return; }
+    const ch = e.target.closest('[data-choice]');
+    if (ch) { const [mi, ci] = ch.dataset.choice.split(':').map(Number); const c = conv.msgs[mi].answer.choices[ci]; asstAsk(c.redo.text, c.redo.forced, c.label + (c.detail ? ' (' + c.detail + ')' : '')); return; }
+    const ac = e.target.closest('[data-act]');
+    if (ac) { const [mi, ai] = ac.dataset.act.split(':'); const a = conv.msgs[+mi].answer; runAction(ai === 'subset' ? { kind: 'subset', ids: a.ids } : a.actions[+ai]); return; }
+    const cp = e.target.closest('[data-copy]');
+    if (cp) { const a = conv.msgs[+cp.dataset.copy].answer; copyText(AS.toText(S.G, a.lines)); }
+  };
+}
+function suggestFill(q) {
+  const G = S.G, ref = S.settings.refId;
+  const ps = G.activePersons();
+  if (!ps.length) return null;
+  const someone = ps.slice().sort((a, b) => G.children(b.id).length - G.children(a.id).length)[0];
+  const nm = someone ? (someone.givenNames || fullName(someone)) : '';
+  if (q.startsWith('Qui est')) return 'Qui est ' + nm + ' ?';
+  if (q.startsWith('Quel est mon lien')) return ref ? 'Quel est mon lien avec ' + nm + ' ?' : null;
+  if (q.startsWith('Ancêtres communs')) { const u = G.activeUnions().find((x) => G.unionIsConsanguine(x)); return u ? 'Ancêtres communs de ' + (G.person(u.partners[0]).givenNames || '') + ' et ' + (G.person(u.partners[1]).givenNames || '') + ' ?' : null; }
+  if (q.startsWith('Quels sont les cousins')) return ref ? 'Quels sont mes cousins maternels ?' : 'Quels sont les cousins de ' + nm + ' ?';
+  if (q.startsWith('Les épouses')) { const m = ps.find((p) => G.unionsOf(p.id).length > 1); return m ? 'Les unions et les enfants de chaque union de ' + (m.givenNames || fullName(m)) + ' ?' : null; }
+  return null;
+}
+function asstAsk(text, forced, display) {
+  const conv = asstCurrent();
+  if (!ASST.convs.includes(conv)) ASST.convs.unshift(conv);
+  let res;
+  try { res = asstEngine().ask(text, conv.ctx || {}, forced); } catch (e) { console.error(e); res = { answer: { lines: [{ t: 'p', s: ['Désolé, une erreur est survenue en calculant la réponse : ' + e.message] }], ids: new Set(), actions: [] }, ctx: conv.ctx }; }
+  const a = res.answer;
+  const stored = { lines: a.lines, ids: [...(a.ids || [])], actions: a.actions || [], choices: a.choices || null };
+  conv.msgs.push({ role: 'user', text, display: display || null, at: new Date().toISOString() });
+  conv.msgs.push({ role: 'bot', answer: stored, at: new Date().toISOString() });
+  conv.ctx = res.ctx || conv.ctx;
+  if (conv.title === 'Nouvelle conversation') conv.title = (display || text).slice(0, 60);
+  conv.updatedAt = new Date().toISOString();
+  asstSave();
+  renderAssistant();
+  const box = $('#as-msgs'); const last = box && box.lastElementChild;
+  if (last) last.scrollIntoView({ block: 'start', behavior: 'smooth' });
+}
+async function copyText(t) {
+  try { await navigator.clipboard.writeText(t); toast('Réponse copiée'); }
+  catch (e) { const ta = document.createElement('textarea'); ta.value = t; document.body.appendChild(ta); ta.select(); try { document.execCommand('copy'); toast('Réponse copiée'); } catch (x) { toast('Copie impossible'); } ta.remove(); }
+}
+function personMenu(id, conv) {
+  const p = S.G.person(id); if (!p) return;
+  const ref = S.settings.refId;
+  const s = openSheet({ title: fullName(p), cls: 'dialog', body: `<div class="row" style="flex-wrap:nowrap">${avatar(p, 56)}<div class="grow"><div>${esc(lifeSpan(p))}</div><div class="small muted">${esc(S.G.describe(id))}</div></div></div>
+    <div class="actions" style="margin-top:12px"><button class="action" data-m="open">${I.user}<span>Voir la fiche</span></button><button class="action" data-m="locate">${I.search}<span>Localiser dans l’arbre</span></button><button class="action" data-m="circle">${I.center}<span>Vue centrée sur cette personne</span></button>${ref && ref !== id && S.G.isActive(ref) ? `<button class="action" data-m="path">${I.link}<span>Chemin de parenté avec moi</span></button><button class="action" data-m="ask">${I.chat}<span>Mon lien avec cette personne</span></button>` : ''}</div>` });
+  $$('[data-m]', s.el).forEach((b) => (b.onclick = () => {
+    s.close();
+    const m = b.dataset.m;
+    if (m === 'open') openPerson(id);
+    else if (m === 'locate') runAction({ kind: 'locate', id });
+    else if (m === 'circle') runAction({ kind: 'mode', mode: 'circle', id });
+    else if (m === 'path') runAction({ kind: 'path', a: ref, b: id, index: 0 });
+    else if (m === 'ask') asstAsk('Quel est mon lien avec ' + fullName(p) + ' ?', null, 'Quel est mon lien avec ' + fullName(p) + ' ?');
+  }));
+}
+// Actions des réponses : elles changent seulement l'affichage
+function runAction(x) {
+  if (!x) return;
+  const T = S.settings.tree, G = S.G;
+  if (x.kind === 'open') { openPerson(x.id); return; }
+  if (x.kind === 'setref') { pickPerson({ title: 'Qui êtes-vous ?', allowCreate: false, onPick: (id) => { S.settings.refId = id; saveSettings(); toast(fullName(G.person(id)) + ' est votre personne de référence'); render(); } }); return; }
+  if (x.kind === 'locate') { S.tree.focus = x.id; S.tree.selected = x.id; S.tree.pendingCenter = x.id; if (!['all', 'circle', 'focus', 'close'].includes(T.mode)) T.mode = 'circle'; for (const a of [...S.tree.collapsed]) if (G.isAncestor(a, x.id)) S.tree.collapsed.delete(a); }
+  else if (x.kind === 'path') { T.mode = 'path'; T.pathA = x.a; T.pathB = x.b; T.pathIndex = x.index || 0; S.tree.selected = null; }
+  else if (x.kind === 'subset') { T.mode = 'subset'; S.tree.subset = x.ids; S.tree.selected = null; }
+  else if (x.kind === 'unions') { T.mode = 'unions'; S.tree.focus = x.id; S.tree.selected = null; }
+  else if (x.kind === 'mode') { T.mode = x.mode; S.tree.focus = x.id; S.tree.selected = null; if (x.mode === 'circle') T.radius = Math.max(1, T.radius || 1); }
+  else if (x.kind === 'generation') { T.mode = 'all'; T.genFrom = x.level - 1; T.genTo = x.level - 1; S.tree.collapsed.clear(); S.tree.autoCollapsed = true; toast('Génération ' + x.level + ' seulement. Filtres → « Tout afficher » pour revenir.'); }
+  saveSettings();
+  go('arbre');
+}
+function openAsstHistory() {
+  const s = openSheet({ title: 'Historique des conversations', body: '', onClose: () => { if (S.view === 'assistant') renderAssistant(); } });
+  const draw = () => {
+    const list = ASST.convs.filter((c) => c.msgs.length);
+    s.body.innerHTML = `<p class="small muted">Les conversations restent uniquement sur cet appareil.</p>${list.length ? list.map((c) => `<div class="row hrow"><button class="grow pitem" data-cv="${esc(c.id)}"><span class="grow"><span class="nm">${esc(c.title)}</span><br><span class="ds">${esc(new Date(c.updatedAt).toLocaleString('fr-FR', { dateStyle: 'medium', timeStyle: 'short' }))} · ${c.msgs.filter((m) => m.role === 'user').length} question(s)</span></span></button><button class="icon-btn" data-del="${esc(c.id)}" aria-label="Supprimer cette conversation">${I.trash}</button></div>`).join('') : '<p class="muted">Aucune conversation enregistrée.</p>'}
+      ${list.length ? `<button class="btn danger" id="ah-clear" style="margin-top:12px">${I.trash} Supprimer tout l’historique</button>` : ''}`;
+    $$('[data-cv]', s.el).forEach((b) => (b.onclick = () => { ASST.cur = b.dataset.cv; s.close(); renderAssistant(); }));
+    $$('[data-del]', s.el).forEach((b) => (b.onclick = () => { ASST.convs = ASST.convs.filter((c) => c.id !== b.dataset.del); if (ASST.cur === b.dataset.del) ASST.cur = null; asstSave(); draw(); }));
+    const cl = $('#ah-clear', s.el);
+    if (cl) cl.onclick = async () => { if (await confirmDialog('Supprimer tout l’historique ?', 'Toutes les conversations de l’assistant seront effacées de cet appareil. Vos données familiales ne sont pas touchées.', 'Supprimer', true)) { ASST.convs = []; ASST.cur = null; asstSave(); s.close(); renderAssistant(); } };
+  };
+  draw();
+}
+
+/* =========================================================== branches familiales */
+function saveBranches(list) { S.settings.branches = list.map((b) => BR.normalize(b)); saveSettings(); ASST.engine = null; }
+function branchCard(b) {
+  const G = S.G, st = BR.stats(G, b);
+  const ph = b.photoPersonId && G.person(b.photoPersonId) ? G.person(b.photoPersonId) : b.rootIds[0] && G.person(b.rootIds[0]);
+  const roots = b.rootIds.filter((r) => G.isActive(r)).map((r) => fullName(G.person(r)));
+  return `<div class="card brcard"><div class="row" style="flex-wrap:nowrap">${ph ? avatar(ph, 56) : `<span class="av" style="--s:56px">${I.tree}</span>`}<div class="grow"><b>${esc(b.name)}</b><div class="small muted">${b.kind === 'lineage' ? (roots.length ? 'Référence : ' + esc(roots.join(' et ')) : 'Ancêtre de référence absent') : 'Groupe personnalisé'}</div></div></div>
+    <div class="counts small"><span><b>${st.descendants}</b> descendant${st.descendants > 1 ? 's' : ''}</span><span><b>${st.generations}</b> génération${st.generations > 1 ? 's' : ''}</span><span><b>${st.alive}</b> vivant${st.alive > 1 ? 's' : ''}</span><span><b>${st.deceased}</b> décédé${st.deceased > 1 ? 's' : ''}</span><span><b>${st.members}</b> membre${st.members > 1 ? 's' : ''} au total</span></div>
+    ${st.multiGen ? `<p class="small muted" style="margin:4px 0 0">${st.multiGen} personne(s) à plusieurs niveaux de génération (branches qui se rejoignent).</p>` : ''}
+    <div class="row" style="margin-top:8px"><button class="btn small primary" data-bshow="${esc(b.id)}">${I.tree} Afficher</button><button class="btn small" data-bedit="${esc(b.id)}">${I.edit} Personnaliser</button><button class="btn small ghost" data-bdel="${esc(b.id)}" aria-label="Retirer cette branche">${I.trash}</button></div></div>`;
+}
+function openBranches() {
+  const s = openSheet({ title: 'Répertoire des branches', body: '' });
+  const draw = () => {
+    const bl = branchesList();
+    s.body.innerHTML = `<p class="small muted">Une branche regroupe les descendants d’un ancêtre ou d’un couple, ou des membres choisis à la main. Une même personne peut être dans plusieurs branches : sa fiche n’est jamais dupliquée. Créer ou retirer une branche ne modifie aucune donnée familiale.</p>
+      <div class="actions"><button class="action" id="br-auto">${I.tree}<span>Créer automatiquement à partir d’un ancêtre</span></button><button class="action" id="br-one">${I.plus}<span>Nouvelle branche (ancêtre ou couple)</span></button><button class="action" id="br-grp">${I.dup}<span>Nouveau groupe personnalisé</span></button></div>
+      <div class="stack" style="margin-top:14px">${bl.length ? bl.map(branchCard).join('') : '<p class="muted">Aucune branche pour l’instant.</p>'}</div>`;
+    $('#br-auto', s.el).onclick = () => pickPerson({ title: 'Ancêtre de départ', allowCreate: false, intro: 'Choisissez l’ancêtre : une branche sera créée pour chacune de ses unions (par épouse ou époux) ou pour chacun de ses enfants.', onPick: (id) => autoBranches(id, draw) });
+    $('#br-one', s.el).onclick = () => pickPerson({ title: 'Ancêtre de référence', allowCreate: false, onPick: (id) => {
+      const G = S.G, us = G.unionsOf(id);
+      const make = (roots) => { const nb = BR.normalize({ name: 'Famille ' + roots.map((r) => G.person(r).givenNames || fullName(G.person(r))).join(' et '), kind: 'lineage', rootIds: roots, photoPersonId: roots[0] }); saveBranches([...branchesList(), nb]); draw(); editBranch(nb.id, draw); };
+      if (!us.length) { make([id]); return; }
+      const d = openSheet({ title: 'Ancêtre seul ou couple ?', cls: 'dialog', body: `<div class="actions"><button class="action" data-r="">${I.user}<span>${esc(fullName(G.person(id)))} seul·e (tous ses enfants)</span></button>${us.map((u) => `<button class="action" data-r="${esc(G.partnerIn(u, id))}">${I.link}<span>Couple avec ${esc(fullName(G.person(G.partnerIn(u, id))))}</span></button>`).join('')}</div>` });
+      $$('[data-r]', d.el).forEach((b) => (b.onclick = () => { d.close(); make(b.dataset.r ? [id, b.dataset.r] : [id]); }));
+    } });
+    $('#br-grp', s.el).onclick = () => { const nb = BR.normalize({ name: 'Nouveau groupe', kind: 'group' }); saveBranches([...branchesList(), nb]); draw(); editBranch(nb.id, draw); };
+    $$('[data-bshow]', s.el).forEach((b) => (b.onclick = () => { const T = S.settings.tree; T.mode = 'branch'; T.branchId = b.dataset.bshow; saveSettings(); closeAllSheets(); go('arbre'); if (S.view === 'arbre') renderTree(); }));
+    $$('[data-bedit]', s.el).forEach((b) => (b.onclick = () => editBranch(b.dataset.bedit, draw)));
+    $$('[data-bdel]', s.el).forEach((b) => (b.onclick = async () => { const br = branchesList().find((x) => x.id === b.dataset.bdel); if (await confirmDialog('Retirer la branche « ' + esc(br.name) + ' » ?', 'Seul ce regroupement est retiré. Aucune personne n’est supprimée.', 'Retirer', true)) { saveBranches(branchesList().filter((x) => x.id !== br.id)); draw(); } }));
+  };
+  s.refresh = draw;
+  draw();
+}
+function autoBranches(ancestorId, done) {
+  const G = S.G;
+  const d = openSheet({ title: 'Créer les branches de ' + fullName(G.person(ancestorId)), cls: 'dialog', body: `<p class="small">Comment découper la descendance ?</p><div class="actions"><button class="action" data-by="union">${I.link}<span>Une branche par union (par épouse ou époux)</span></button><button class="action" data-by="child">${I.user}<span>Une branche par enfant</span></button></div><div id="ab-prev"></div>`, foot: '<button class="btn" data-close>Annuler</button><button class="btn primary" id="ab-ok" disabled>Créer ces branches</button>' });
+  let pending = [];
+  $$('[data-by]', d.el).forEach((b) => (b.onclick = () => {
+    pending = BR.autoFromAncestor(G, ancestorId, b.dataset.by);
+    $$('[data-by]', d.el).forEach((x) => x.setAttribute('aria-pressed', x === b));
+    $('#ab-prev', d.el).innerHTML = pending.length ? `<p class="small muted" style="margin-top:12px">${pending.length} branche(s) :</p><ul class="small">${pending.map((p) => `<li>${esc(p.name)} — ${BR.stats(G, p).members} membres</li>`).join('')}</ul>` : '<p class="small muted">Aucun enfant enregistré : rien à créer.</p>';
+    $('#ab-ok', d.el).disabled = !pending.length;
+  }));
+  $('#ab-ok', d.el).onclick = () => { saveBranches([...branchesList(), ...pending]); d.close(); toast(pending.length + ' branche(s) créée(s)'); done && done(); };
+}
+function editBranch(bid, done) {
+  const G = S.G;
+  const get = () => branchesList().find((b) => b.id === bid);
+  const s = openSheet({ title: 'Personnaliser la branche', body: '' });
+  const put = (patch) => { saveBranches(branchesList().map((b) => b.id === bid ? Object.assign({}, b, patch) : b)); draw(); done && done(); };
+  const draw = () => {
+    const b = get(); if (!b) { s.close(); return; }
+    const m = BR.members(G, b);
+    const ph = b.photoPersonId && G.person(b.photoPersonId);
+    s.body.innerHTML = `<label for="be-name">Nom de la branche</label><input id="be-name" value="${esc(b.name)}">
+      <label>Photographie</label><div class="row">${ph ? chip(ph.id, 'photo utilisée') : '<span class="muted small">Aucune</span>'}<button class="btn small" id="be-ph">${I.photo} Choisir la personne dont la photo représente la branche</button></div>
+      ${b.kind === 'lineage' ? `<label>Référence</label><div class="chips">${b.rootIds.map((r) => chip(r, 'ancêtre de référence')).join('')}</div><label class="check" style="margin-top:8px"><input type="checkbox" id="be-sp" ${b.includeSpouses ? 'checked' : ''}> Inclure les conjoints des descendants</label>` : ''}
+      <h3 style="margin-top:14px">Membres (${m.size})</h3>
+      <div class="row"><button class="btn small" id="be-add">${I.plus} Ajouter un membre</button></div>
+      <div class="plist" style="margin-top:8px">${[...m].slice(0, 300).map(([id, role]) => `<div class="row hrow"><span class="grow">${personItem(G.person(id), { root: 'Référence', descendant: 'Descendant', spouse: 'Conjoint·e', member: 'Ajouté·e à la main' }[role])}</span>${role !== 'root' ? `<button class="icon-btn" data-rm="${esc(id)}" aria-label="Retirer de la branche">${I.x}</button>` : ''}</div>`).join('')}</div>
+      ${(b.excludeIds || []).length ? `<p class="small muted">${b.excludeIds.length} personne(s) retirée(s) de cette branche. <button class="btn small ghost" id="be-unex">Les remettre</button></p>` : ''}`;
+    $('#be-name', s.el).onchange = (e) => put({ name: e.target.value.trim() || 'Branche' });
+    $('#be-ph', s.el).onclick = () => pickPerson({ title: 'Photo de la branche', allowCreate: false, suggest: [...m.keys()].filter((id) => G.person(id).photoId).slice(0, 12), onPick: (id) => put({ photoPersonId: id }) });
+    const sp = $('#be-sp', s.el); if (sp) sp.onchange = (e) => put({ includeSpouses: e.target.checked });
+    $('#be-add', s.el).onclick = () => pickPerson({ title: 'Ajouter à « ' + b.name + ' »', allowCreate: false, onPick: (id) => put({ extraIds: [...new Set([...(b.extraIds || []), id])], excludeIds: (b.excludeIds || []).filter((x) => x !== id) }) });
+    $$('[data-rm]', s.el).forEach((x) => (x.onclick = (e) => { e.stopPropagation(); const id = x.dataset.rm; put({ extraIds: (b.extraIds || []).filter((y) => y !== id), excludeIds: m.get(id) === 'member' ? b.excludeIds || [] : [...new Set([...(b.excludeIds || []), id])] }); }));
+    const ux = $('#be-unex', s.el); if (ux) ux.onclick = () => put({ excludeIds: [] });
+  };
+  draw();
+}
+
+/* =========================================================== vérification de la conservation des données */
+// Compte tout ce qui est enregistré (y compris la corbeille) : ces nombres ne doivent jamais baisser après une mise à jour.
+function dataCensus() {
+  const G = S.G;
+  const ps = [...G.persons.values()];
+  return {
+    persons: ps.length, active: ps.filter((p) => !p.deletedAt).length, trash: ps.filter((p) => p.deletedAt).length,
+    unions: G.unions.size, divorces: [...G.unions.values()].filter((u) => u.endReason === 'divorce').length,
+    filiations: G.filiations.size, photos: G.photos.size, deceased: ps.filter((p) => p.status === 'deceased').length,
+  };
+}
+const CENSUS_LABELS = [['active', 'Membres'], ['trash', 'Dans la corbeille'], ['unions', 'Unions et mariages'], ['divorces', 'Divorces'], ['filiations', 'Liens parent-enfant'], ['deceased', 'Personnes décédées'], ['photos', 'Photos']];
+async function recordCensus() {
+  try {
+    const prev = await S.local.getMeta('censusV2');
+    if (prev) { S.census = prev; return; }
+    S.census = { at: new Date().toISOString(), counts: dataCensus() };
+    await S.local.setMeta('censusV2', S.census);
+  } catch (e) { console.warn(e); }
+}
+function censusHtml() {
+  const now = dataCensus(), base = S.census && S.census.counts;
+  const rows = CENSUS_LABELS.map(([k, l]) => { const ok = !base || now[k] >= base[k]; return `<tr><td>${l}</td>${base ? `<td>${base[k]}</td>` : ''}<td><b>${now[k]}</b></td>${base ? `<td>${ok ? (now[k] === base[k] ? '✓ identique' : '✓ +' + (now[k] - base[k])) : '<b style="color:var(--danger)">' + (now[k] - base[k]) + '</b>'}</td>` : ''}</tr>`; }).join('');
+  return `<table class="census"><thead><tr><th></th>${base ? `<th>Au départ<br><span class="muted small">${esc(new Date(S.census.at).toLocaleDateString('fr-FR'))}</span></th>` : ''}<th>Aujourd’hui</th>${base ? '<th></th>' : ''}</tr></thead><tbody>${rows}</tbody></table>`;
+}
+
+function openCensus() {
+  const s = openSheet({ title: 'Vérification des données', body: `<p class="small">Voici tout ce qui est enregistré. Ces nombres ne doivent jamais baisser après une mise à jour de l’application.</p>${censusHtml()}<p class="small muted">Les filtres, les branches et l’assistant ne font que lire les données : ils ne suppriment et ne modifient rien.</p>`, foot: `<button class="btn" data-close>Fermer</button><button class="btn primary" id="cs-bk">${I.dl} Sauvegarde complète</button>` });
+  $('#cs-bk', s.el).onclick = () => { exportJson(); S.settings.v2BackupSeen = true; saveSettings(); };
+}
 /* =========================================================== membres */
 function branchSets() {
   const G = S.G, ref = S.settings.refId;
@@ -1064,7 +1609,7 @@ function renderMembers() {
     <div><label for="m-sex">Sexe</label><select id="m-sex"><option value="">Tous</option>${Object.entries(C.SEX_LABEL).map(([k, v]) => `<option value="${k}" ${m.sex === k ? 'selected' : ''}>${v}</option>`).join('')}</select></div>
     <div><label for="m-status">Statut de vie</label><select id="m-status"><option value="">Tous</option><option value="alive" ${m.status === 'alive' ? 'selected' : ''}>Vivant·e</option><option value="deceased" ${m.status === 'deceased' ? 'selected' : ''}>Décédé·e</option><option value="unknown" ${m.status === 'unknown' ? 'selected' : ''}>Inconnu</option></select></div>
     <div><label for="m-gen">Génération</label><select id="m-gen"><option value="">Toutes</option>${Array.from({ length: maxGen + 1 }, (_, i) => `<option value="${i}" ${m.gen === String(i) ? 'selected' : ''}>Génération ${i + 1}</option>`).join('')}</select></div>
-    <div><label for="m-branch">Branche familiale</label><select id="m-branch"><option value="">Toutes</option>${S.settings.refId ? `<option value="pat" ${m.branch === 'pat' ? 'selected' : ''}>Côté paternel (par rapport à moi)</option><option value="mat" ${m.branch === 'mat' ? 'selected' : ''}>Côté maternel (par rapport à moi)</option>` : ''}${topSurnames.map(([sn, n]) => `<option value="sn:${esc(sn)}" ${m.branch === 'sn:' + sn ? 'selected' : ''}>Nom ${esc(sn)} (${n})</option>`).join('')}</select></div>
+    <div><label for="m-branch">Branche familiale</label><select id="m-branch"><option value="">Toutes</option>${S.settings.refId ? `<option value="pat" ${m.branch === 'pat' ? 'selected' : ''}>Côté paternel (par rapport à moi)</option><option value="mat" ${m.branch === 'mat' ? 'selected' : ''}>Côté maternel (par rapport à moi)</option>` : ''}${branchesList().map((b) => `<option value="br:${esc(b.id)}" ${m.branch === 'br:' + b.id ? 'selected' : ''}>Branche : ${esc(b.name)}</option>`).join('')}${topSurnames.map(([sn, n]) => `<option value="sn:${esc(sn)}" ${m.branch === 'sn:' + sn ? 'selected' : ''}>Nom ${esc(sn)} (${n})</option>`).join('')}</select></div>
     <div><label>Née entre</label><div class="row" style="flex-wrap:nowrap"><input id="m-from" inputmode="numeric" placeholder="1900" value="${esc(m.from)}" aria-label="Année minimale"><input id="m-to" inputmode="numeric" placeholder="2025" value="${esc(m.to)}" aria-label="Année maximale"></div></div>
   </div></details></div>
   <div id="memberList" class="plist" style="margin-top:12px">${memberListHtml()}</div>`;
@@ -1079,8 +1624,10 @@ function memberListHtml() {
   if (m.q.trim()) list = G.search(m.q, { limit: 1000, min: 0.6 }).map((r) => r.person);
   else list = G.activePersons();
   const bs = m.branch === 'pat' || m.branch === 'mat' ? branchSets() : null;
+  const cb = m.branch.startsWith('br:') ? branchesList().find((b) => b.id === m.branch.slice(3)) : null;
+  const cbm = cb ? BR.members(G, cb) : null;
   list = list.filter((p) => (!m.sex || p.sex === m.sex) && (!m.status || (p.status || 'unknown') === m.status) && (m.gen === '' || String(gens.get(p.id)) === m.gen)
-    && (!m.branch || (m.branch.startsWith('sn:') ? p.surname === m.branch.slice(3) : bs && bs[m.branch].has(p.id)))
+    && (!m.branch || (m.branch.startsWith('sn:') ? p.surname === m.branch.slice(3) : m.branch.startsWith('br:') ? !!cbm && cbm.has(p.id) : bs && bs[m.branch].has(p.id)))
     && (!m.from || (yearOf(p.birth && p.birth.date) || -1) >= +m.from) && (!m.to || (yearOf(p.birth && p.birth.date) || 1e9) <= +m.to));
   const cmp = {
     name: (a, b) => (a.surname || '').localeCompare(b.surname || '', 'fr') || (a.givenNames || '').localeCompare(b.givenNames || '', 'fr'),
@@ -1156,8 +1703,10 @@ function renderSettings() {
     <div class="row"><button class="btn" id="s-ged">${I.dl} Exporter en GEDCOM</button><button class="btn" id="s-gedi">${I.ul} Importer un GEDCOM</button></div>
     <p class="small muted">${S.local.available ? (S.local.persisted ? 'Stockage persistant accordé par le navigateur.' : 'Stockage local actif.') : 'Stockage local indisponible.'}</p>
   </section>
+  <section class="card stack"><h2>Vérification des données</h2><p class="small muted">Nombre d’éléments enregistrés. Les mises à jour de l’application ne suppriment ni ne modifient jamais ces données.</p>${censusHtml()}</section>
   <section class="card stack"><h2>Outils</h2><div class="actions">
     <button class="action" id="s-dup">${I.dup}<span>Doublons et fusion</span></button><button class="action" id="s-chk">${I.check}<span>Vérifier la cohérence</span></button>
+    <button class="action" id="s-br">${I.tree}<span>Branches familiales</span></button>
     <button class="action" id="s-hist">${I.hist}<span>Historique</span></button><button class="action" id="s-trash">${I.trash}<span>Corbeille (${G.trash().length})</span></button></div></section>
   <section class="card stack"><h2>Données d’exemple</h2><p class="small muted">Une famille fictive qui couvre les cas complexes : polygamie, cousins mariés, divorces et remariages, homonymes, demi-frères.</p><div class="row"><button class="btn" id="s-demo">Ajouter la famille d’exemple</button>${[...G.persons.values()].some((p) => p.demo && !p.deletedAt) ? '<button class="btn danger" id="s-undemo">Retirer la famille d’exemple</button>' : ''}<button class="btn" id="s-big">Générer 400 personnes fictives (test)</button></div></section>
   <section class="card stack"><h2>Installer l’application</h2><p class="small">Sur iPhone : ouvrez l’application dans Safari, touchez le bouton Partager puis « Sur l’écran d’accueil ». Sur Android : menu ⋮ puis « Installer l’application ». Sur ordinateur : icône d’installation dans la barre d’adresse de Chrome ou Edge. </p></section>
@@ -1172,6 +1721,7 @@ function renderSettings() {
   $$('[data-color]').forEach((i) => (i.onchange = () => { st.colors[i.dataset.color] = i.value; saveSettings(); applyTheme(); }));
   $('#s-reset-col').onclick = () => { st.colors = Object.assign({}, DEFAULT_COLORS); saveSettings(); applyTheme(); renderSettings(); };
   $('#s-exp').onclick = exportJson;
+  $('#s-br').onclick = openBranches;
   $('#s-imp').onclick = () => importJsonFlow();
   $('#s-ged').onclick = exportGed;
   $('#s-gedi').onclick = importGedFlow;

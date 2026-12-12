@@ -1,6 +1,6 @@
 /* Service worker : fonctionnement hors ligne quand l'application est installée sur son propre domaine. */
-const CACHE = 'ngeyeen-v1';
-const FILES = ['./', './index.html', './styles.css', './core.js', './layout.js', './gedcom.js', './demo.js', './store.js', './app.js', './vendor/cytoscape-3.34.5.min.js', './vendor/supabase-2.119.2.js', './config.js', './icon.svg', './manifest.webmanifest'];
+const CACHE = 'ngeyeen-v2';
+const FILES = ['./', './index.html', './styles.css', './core.js', './layout.js', './branches.js', './assistant.js', './gedcom.js', './demo.js', './store.js', './app.js', './vendor/cytoscape-3.34.5.min.js', './vendor/supabase-2.119.2.js', './config.js', './icon.svg', './manifest.webmanifest'];
 self.addEventListener('install', (e) => e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES)).then(() => self.skipWaiting())));
 self.addEventListener('activate', (e) => e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k !== CACHE).map((k) => caches.delete(k)))).then(() => self.clients.claim())));
 self.addEventListener('fetch', (e) => {

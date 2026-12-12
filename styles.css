@@ -44,7 +44,7 @@ header.top .title{font-weight:700;font-size:18px;flex:1;white-space:nowrap;overf
 .sync.ok i{background:var(--ok)}.sync.syncing i{background:var(--warn)}.sync.error i{background:var(--danger)}
 main{padding:16px 16px calc(var(--nav-h) + 90px + var(--safe-b));max-width:1100px;width:100%;margin:0 auto}
 main.full{max-width:none;padding:0}
-.nav{position:fixed;left:0;right:0;bottom:0;z-index:30;display:grid;grid-template-columns:repeat(5,1fr);background:var(--card);border-top:1px solid var(--line);padding-bottom:var(--safe-b);height:calc(var(--nav-h) + var(--safe-b))}
+.nav{position:fixed;left:0;right:0;bottom:0;z-index:30;display:grid;grid-template-columns:repeat(6,1fr);background:var(--card);border-top:1px solid var(--line);padding-bottom:var(--safe-b);height:calc(var(--nav-h) + var(--safe-b))}
 .nav a{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;font-size:12px;color:var(--muted);text-decoration:none;font-weight:600}
 .nav a[aria-current=page]{color:var(--brand)}
 .nav a[aria-current=page] svg{transform:translateY(-1px)}
@@ -178,3 +178,57 @@ details>summary{cursor:pointer;font-weight:600;min-height:40px;display:flex;alig
 
 body.auth .nav,body.auth .fab,body.auth #sync{display:none}
 body.auth main{grid-column:1/-1}
+
+/* ---------- version 2 : navigation à 6 entrées ---------- */
+@media(max-width:899px){.nav a{font-size:11px;letter-spacing:-.01em}.nav a svg{width:21px;height:21px}}
+@media(max-width:360px){.nav a{font-size:10px}}
+
+/* ---------- arbre : barre, aide, contrôles ---------- */
+.thelp{position:absolute;left:12px;right:66px;top:58px;z-index:4;pointer-events:none;text-shadow:0 0 6px var(--bg),0 0 6px var(--bg)}
+@media(max-width:600px){.thelp{display:none}}
+.pill{display:inline-flex;align-items:center;gap:6px;background:var(--card);border:1px solid var(--line);border-radius:999px;padding:2px 6px;box-shadow:var(--shadow)}
+.icon-btn.sm{width:34px;height:34px;border:0}
+.icon-btn.sm svg{width:18px;height:18px}
+.icon-btn[disabled]{opacity:.4}
+.tctl{top:72px}
+.minimap{position:absolute;left:10px;bottom:14px;z-index:6;width:120px;height:80px;background:color-mix(in srgb,var(--card) 92%,transparent);border:1px solid var(--line);border-radius:12px;box-shadow:var(--shadow);touch-action:none;cursor:crosshair}
+.sel{left:142px;right:66px}
+@media(max-width:600px){.sel{left:10px;right:10px;bottom:90px}.minimap{width:96px;height:64px}.tctl{gap:6px}.tctl .icon-btn{width:40px;height:40px}.tctl .icon-btn svg{width:20px;height:20px}}
+.treewrap.fs .tbar{padding-top:calc(10px + var(--safe-t))}
+.census{width:100%;border-collapse:collapse;font-size:14px}
+.census th,.census td{padding:6px 8px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+.census th{font-weight:600;color:var(--muted)}
+.notice{border-color:color-mix(in srgb,var(--brand) 45%,var(--line));background:color-mix(in srgb,var(--brand-soft) 60%,var(--card))}
+.hrow{flex-wrap:nowrap;margin-bottom:6px}
+.brcard .counts{margin:8px 0 0}
+.brcard .counts span{padding:4px 8px}
+
+/* ---------- assistant familial ---------- */
+main.chatview{padding-bottom:0}
+.chat{display:flex;flex-direction:column;height:calc(100dvh - 57px - var(--nav-h) - var(--safe-b) - 16px)}
+@media(min-width:900px){.chat{height:calc(100dvh - 60px - 32px)}}
+.chathead{display:flex;align-items:flex-start;gap:8px;padding-bottom:10px;border-bottom:1px solid var(--line)}
+@media(max-width:600px){.chathead .wide{display:none}.chathead .btn{padding:0 10px}}
+.msgs{flex:1;overflow-y:auto;padding:12px 2px;display:flex;flex-direction:column;gap:10px;-webkit-overflow-scrolling:touch}
+.msg{max-width:92%;border-radius:18px;padding:10px 14px;line-height:1.45;font-size:15.5px}
+.msg.me{align-self:flex-end;background:var(--brand);color:var(--brand-ink);border-bottom-right-radius:6px;white-space:pre-wrap}
+.msg.bot{align-self:flex-start;background:var(--card);border:1px solid var(--line);border-bottom-left-radius:6px;box-shadow:var(--shadow);width:100%}
+.msg.bot p{margin:.2em 0 .5em}
+.msg.bot p.note{font-size:13.5px;color:var(--muted)}
+.msg.bot h4{margin:.6em 0 .2em;font-size:14px}
+.msg.bot ul{margin:.2em 0 .5em;padding-left:1.1em}
+.msg.bot li{margin:.15em 0}
+.msg .acts{margin-top:8px;gap:6px}
+.msg .acts .btn{min-height:34px;font-size:13.5px}
+.msg .choices{display:grid;gap:8px;margin:8px 0}
+.plink{border:0;background:none;padding:0;font:inherit;font-weight:700;color:var(--brand);cursor:pointer;text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:2px}
+.sugg{display:flex;gap:8px;overflow-x:auto;padding:8px 0;scrollbar-width:none}
+.sugg::-webkit-scrollbar{display:none}
+.chipq{flex:none;border:1px solid var(--line);background:var(--card);border-radius:999px;padding:8px 12px;font-size:14px;cursor:pointer;white-space:nowrap}
+.chatbar{display:flex;gap:8px;padding:8px 0 10px;background:var(--bg)}
+.chatbar input{border-radius:999px;padding-left:16px}
+.chatbar .send{background:var(--brand);color:var(--brand-ink);border-color:var(--brand);flex:none}
+body:has(main.chatview) .fab{display:none}
+
+.sel .card b{font-weight:700}
+@media(max-width:600px){.sel .card{font-size:14px;padding:10px}}
